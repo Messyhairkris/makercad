@@ -30,6 +30,20 @@ Three failures to design against, in the order they cost us most:
 3. **The experienced user is slowed.** Guided structure that cannot be dismissed becomes
    the thing experts route around. The fix is S6: structure is collapsed, never removed.
 
+## How the reference images were read
+
+The PA is a text model and cannot see pictures, so the six visual references were measured
+(pixel palettes) but never described. On 2026-11-28 that was fixed: the crew's provider serves
+working vision models, and **Kimi-K3.1-Pro** read all six correctly, cross-checked with
+**syn:large:vision**. What they reported is the table in S3 and it changed the palette (a warm
+accent, not a cool one) and added five rules (graph paper, hatching, drawn dimensions, the line
+ladder as drafting weights, washes only in Atelier).
+
+The full record - which models work, which silently ignore images, and the exact command - is
+`runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/VISION.md` in the ATLAS harness, and the
+tool is `MakerCAD	oolsision_probe.py`. Use it before writing a rule about how something
+looks: a fluent wrong description and a right one are impossible to tell apart without a check.
+
 ## The design position
 
 **S1.1** MakerCAD is a **project workspace that contains a CAD environment**, not a CAD
@@ -84,52 +98,96 @@ shows, never where it is.
 The PM's direction: *"slightly hand drawn but fully capable CAD program that works like
 Fusion 360."* The two halves are not in conflict because they apply to different pixels.
 
-**S3.1 The boundary is the canvas edge.** Chrome (bars, panels, ribbons, buttons, the
-timeline, labels, icons) may look drawn by hand. Geometry (edges, faces, dimensions, the
-grid, the model) is **exact**: crisp, anti-aliased, never wobbled, never stylised. If a
-person cannot trust an edge to be where it is drawn, the program is broken.
+**What the references actually are (checked 2026-11-28, with vision models).** The six visual
+references in `makercad_v5/UI_examples` are not abstract mood boards. Two vision models, asked
+independently, agreed on all six:
 
-**S3.2** "Drawn" means, concretely, and only this: a paper-toned surface; a 1 px ink line
-that is allowed a 0.5 px asymmetry at corners; a slight blue-grey tint in the shadows
-instead of black; labels in a humanist sans; no gloss, no bevel, no gradient, no 3D chrome.
-It does **not** mean: sketches of tools, hand lettering, torn paper, tape, doodles, or any
-decoration that costs a redraw.
+| Ref | What it is | What it teaches |
+|---|---|---|
+| 1 | Blue ballpoint architectural floor plans on faint graph paper, with a dark pen | graph paper as the ground; one ink; loose annotation arrows |
+| 2 | Ink-and-pencil technical study of a shell roof (Los Manantiales), plan + sections, on aged paper | bold structural line, hairline construction line, dense hatching |
+| 3 | Ink architectural concept sheet: floor plan, two elevations, a perspective, with dimensions and notes | dimension notation as part of the drawing; light washes over ink |
+| 4 | Watercolour interior rendering of a foyer over light pencil | the *rendered* register: soft washes, ivory/beige, one deep red accent |
+| 5 | Monochrome engineering drawing of a flange housing: orthographic, section, shaded isometric | the *plate* register: black/grey linework, uniform precision, callouts |
+| 6 | Hand-drawn front elevation of a house in red-maroon pen on pale blue-green | a two-colour hierarchy: calm neutral ground, one warm accent defining structure |
+
+Two registers run through the set, and they are the two the program needs: the **plate**
+(precise, monochrome, dimensioned, for building from) and the **rendering** (washed, warm,
+for deciding and presenting). MakerCAD's Workshop mode is the plate. Its Atelier mode is the
+rendering.
+
+**S3.1 The boundary is the canvas edge.** Chrome (bars, panels, ribbons, buttons, the timeline,
+labels, icons) may look drawn by hand. Geometry (edges, faces, dimensions, the grid, the model)
+is **exact**: crisp, anti-aliased, never wobbled, never stylised. If a person cannot trust an
+edge to be where it is drawn, the program is broken.
+
+**S3.2** "Drawn" means, concretely, and only this: a warm paper surface; an ink line that is
+allowed 0.5 px of asymmetry at corners; graphite-blue shadows instead of black; labels in a
+humanist sans; hatching and dimension notation where a draftsman would use them; no gloss, no
+bevel, no 3D chrome. It does **not** mean: sketches of tools, hand lettering, torn paper, tape,
+doodles, wobbly panel outlines, or anything that costs a redraw per frame.
 
 **S3.3 Five colour roles, and no sixth.** A colour belongs to exactly one role:
 
-| Role | Job | Rule |
-|---|---|---|
-| `env` | the stage: floor, wall, background | the quietest colour in the window |
-| `surface` | panels, bars, the paper | never used for text |
-| `ink` | text and icons | one ink, one muted ink |
-| `material` | the model's own colour | never used for chrome |
-| `accent` | selection and the one next action | the only saturated colour on a screen |
-| `alert` | warning, danger, refusal | semantic only; never themed, never pastelised |
+| Role | Job | Value | Note |
+|---|---|---|---|
+| `env` | the stage: floor, wall, background | `#dfe6e4` pale blue-green | the ground in refs 1, 4 and 6 |
+| `surface` | panels, bars, the paper | `#f4f2ec` warm paper | refs are ivory/aged paper, never white |
+| `ink` | text, icons, and every line | `#26292b` with a blue bias; `#6b7075` muted | refs use one dark ink, not black |
+| `material` | the model's own colour | per material, muted | refs 3 and 4 use taupe, timber, ivory |
+| `accent` | selection, and the one next action | `#b5763c` ochre / terracotta | refs 3 and 6 put one warm accent on a neutral |
+| `alert` | warning, danger, refusal | `#8f2f1f` brick red, always with an icon and a word | refs use red as annotation, so an alert must be more than red |
 
-**S3.4** `accent` is used for selection and for **one** next action at a time. If two things
-on a screen are accented, one of them is wrong.
+**S3.4** `accent` is used for selection and for **one** next action at a time. If two things on a
+screen are accented, one of them is wrong. Accent is **warm** (ochre); the earlier teal proposal
+is retired because no reference uses a cool accent for emphasis.
 
-**S3.5** `alert` is never used for emphasis, never for "new", never for "look here". It means
-something can be lost or hurt.
+**S3.5** `alert` is never used for emphasis, never for "new", never for "look here". Because the
+references use warm red for ordinary annotation, an alert is **red plus a symbol plus a word**;
+colour alone is never the signal.
 
-**S3.6** **Line ladder: three weights.** 1 px (dividers, hairlines), 2 px (a surface border,
-a focused control), 3 px (the selection outline). Nothing else.
+**S3.6 The line ladder maps to drafting practice, not to a design system.** Three weights:
+3 px is the structure (a silhouette, a selected edge, a cut boundary); 1.5 px is a visible
+edge; 1 px is a hidden edge, a construction line, a dimension or a divider. This is why the
+drawings read so clearly: the weight carries the meaning.
 
-**S3.7** **Radius ladder: three values.** 4 px (chips, small controls), 10 px (panels,
-buttons), 16 px (the one card shape). Nothing else.
+**S3.7** **Radius ladder: three values.** 4 px (chips, small controls), 10 px (panels, buttons),
+16 px (the one card shape). Nothing else. A drawing sheet has no rounded corners; the radii exist
+only so the software feels soft, and they are small on purpose.
 
-**S3.8** **Type ladder: four sizes.** 11 (labels, secondary), 13 (body), 16 (a panel
-heading), 22 (a screen heading). Two weights only: regular and strong. No italics for
-emphasis (use weight), no letter-spaced capitals except a 11 px section label.
+**S3.8** **Type ladder: four sizes.** 11 (labels, secondary), 13 (body), 16 (a panel heading),
+22 (a screen heading). Two weights only: regular and strong. No italics for emphasis, no
+letter-spaced capitals except an 11 px section label. **Numbers in a drawing use the mono face**,
+because a dimension is data, not prose.
 
-**S3.9** **Elevation: one level.** One shadow value, used only for the task panel and the
-notice. Nothing else floats.
+**S3.9** **Elevation: one level.** One shadow value, used only for the task panel and the notice.
 
-**S3.10** **Icons:** 24 px grid, 1.5 px stroke, one idea each, no text inside, no colour
-except `ink`; a selected or disabled icon changes its opacity, never its hue.
+**S3.10** **Icons:** 24 px grid, 1.5 px stroke, one idea each, no text inside, no colour except
+`ink`; selected or disabled changes opacity, never hue.
 
-**S3.11** **Motion: none that carries meaning.** No animation is the only way to know
-something happened. A transition is at most 120 ms and may be switched off entirely.
+**S3.11** **Motion: none that carries meaning.** No animation is the only way to know something
+happened. A transition is at most 120 ms and may be switched off entirely.
+
+**S3.12 The stage's grid is graph paper.** 10 mm minor and 50 mm major lines, faint blue-grey,
+drawn on the `env` colour. Not a generic 3D grid, not a perspective floor of dots. It is the
+cheapest way to say "this is a drawing" and it is in three of the six references.
+
+**S3.13 Hatching is the material language.** A cut or a material face is shown with a hatch
+pattern (wood grain lines, ply cross-hatch, foam dots, metal 45-degree lines), never with a
+photographic texture and never with a saturated fill. This replaces textures entirely: it is
+cheaper on the HD 530, it matches every reference, and it survives printing.
+
+**S3.14 Dimensions are drawn, not floated.** A dimension is an extension line, a dimension line
+with two arrowheads, and a number on it, in the mono face. A bare number beside a face is not a
+dimension and must not be used where a person is checking a measurement.
+
+**S3.15 Washes belong to Atelier, never to the model.** A watercolour wash is allowed on the
+inspiration board, the project log, the empty state and the Atelier stage. It is never applied to
+the model, never behind a dimension, and never behind body text.
+
+**S3.16 A title block is allowed, once.** A small sheet-title block at the bottom-right of the
+canvas (project name, design name, scale, date, revision) is in the reference language and costs
+almost nothing. It is one block per canvas, never repeated in panels.
 
 ## Two modes: Guided and Direct
 
@@ -278,7 +336,7 @@ action" (the step strip), not "the blue bar".
 
 ## The checklist before a UI commit
 
-Answer all eleven. A "no" is a change, not a note.
+Answer all fourteen. A "no" is a change, not a note.
 
 1. Which of the five surfaces did this change, and did it stay in its home? (S2.1, S2.5)
 2. Is there exactly one accented thing on the screen? (S3.4)
@@ -291,6 +349,10 @@ Answer all eleven. A "no" is a change, not a note.
 9. Is the text second person, imperative, and specific? (S7)
 10. Is any meaning carried only by motion or only by colour? (S3.11, S8.4)
 11. Did you look at the screen you changed, as a picture, before committing? (AGENTS.md)
+12. Is the stage grid graph paper, and is any material shown by a hatch rather than a
+    fill? (S3.12, S3.13)
+13. Are dimensions drawn with lines and arrowheads, numbers in the mono face? (S3.14)
+14. Is the accent warm, and is any alert more than colour alone? (S3.4, S3.5)
 
 ## Open decisions for the PM
 

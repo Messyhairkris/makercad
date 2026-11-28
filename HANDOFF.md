@@ -131,6 +131,15 @@ pliers, a wrench and a pencil. Also:
   how to wait on cargo (long foreground sleeps are blocked); egui text inputs must keep the raw typed
   string (collapsing spaces each frame eats them).
 
+- **Seeing pictures.** The PA cannot see images, and that used to mean design work on pictures
+  was guesswork. The crew's provider does see them:
+  `python toolsision_probe.py IMAGE "question" --model hf:moonshotai/Kimi-K3.1-Pro`, cross-checked
+  with `syn:large:vision`. Qwen silently ignores an image; the `claude-*` ids are not served by the
+  provider at all; `infinite:small:vision` needs `stream: true`. Ask for facts that can be checked
+  ("list the tab names", "what medium is this") rather than "describe this": a fluent wrong answer
+  and a right one look identical. Recorded in full in the ATLAS harness,
+  `runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/VISION.md`.
+
 ## Next-build options (from the test pass; the order is Kris's)
 
 (A) **Modelling tools** in the toolbox (a button runs one of SolidCraft's engine commands: sketch,
