@@ -1639,7 +1639,75 @@ impl MakerApp {
 
 #[cfg(test)]
 mod tests {
-    use super::Spin;
+    use super::{design, outline_drag, tools, Spin};
+    use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, Rect, Sense};
+    use mk_units::system::System;
+
+    /// Plays pointer events through egui, one frame each, over a view that fills an 800 x 600
+    /// window, and hands every frame's response to `outline_drag` as the design screen does.
+    fn play(
+        design: &design::Design,
+        task: &mut tools::TaskPanel,
+        view: Rect,
+        frames: Vec<Vec<Event>>,
+    ) {
+        let ctx = egui::Context::default();
+        for (i, events) in frames.into_iter().enumerate() {
+            let input = egui::RawInput {
+                screen_rect: Some(view),
+                time: Some(i as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                let (_, response) =
+                    ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+                outline_drag(design, task, &response);
+            })
+            .drop_without_applying_deltas();
+        }
+    }
+
+    fn press(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::default(),
+        }
+    }
+
+    /// The drag the way a hand makes it: the press, two moves, the release. The panel ends up
+    /// holding the snapped rectangle between the two bench points, and a right-drag (the view's
+    /// move) draws nothing.
+    #[test]
+    fn a_drag_on_the_view_fills_in_the_outline_panel() {
+        let design = design::Design::from_script("Drag", &serde_json::json!({ "commands": [] }))
+            .expect("an empty design");
+        let view = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let a = design.on_screen(view, (-100.0, -50.0)).expect("on screen");
+        let b = design.on_screen(view, (100.0, 60.0)).expect("on screen");
+        let half = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let gesture = |button| {
+            vec![
+                vec![Event::PointerMoved(a)],
+                vec![press(a, button, true)],
+                vec![Event::PointerMoved(half)],
+                vec![Event::PointerMoved(b)],
+                vec![press(b, button, false)],
+                vec![],
+            ]
+        };
+
+        let mut task = tools::TaskPanel::new(tools::Tool::Outline, System::Metric);
+        play(&design, &mut task, view, gesture(PointerButton::Primary));
+        assert_eq!(task.preview(), Some(((0.0, 5.0), 200.0, 110.0)));
+        assert_eq!(task.drag_from, None, "the drag is over");
+
+        let mut moved = tools::TaskPanel::new(tools::Tool::Outline, System::Metric);
+        play(&design, &mut moved, view, gesture(PointerButton::Secondary));
+        assert_eq!(moved.preview(), Some(((0.0, 0.0), 300.0, 200.0)));
+    }
 
     #[test]
     fn the_spin_report_reads_the_frame_intervals() {
