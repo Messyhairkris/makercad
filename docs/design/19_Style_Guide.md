@@ -334,6 +334,108 @@ action" (the step strip), not "the blue bar".
 | P9 | Empty state | what to do when a panel has nothing | inside that panel | the canvas (the canvas shows the stage) |
 | P10 | Inline why | one sentence explaining a rule's reasoning | inside a finding's detail, and the why line | tooltips, help text, every label |
 
+## The journey: keeping the flow from being skipped
+
+The PM, 2026-11-28: *"I want more direct instruction on how to better make the entire flow of the
+project feel seamless and part of the journey, rather than something everyone skips to get to the
+tools."*
+
+The measured facts behind this section. A vision model was asked to look at five real MakerCAD
+screens and say, bluntly, what a beginner would do. Three findings, quoted:
+
+- The opening screen: *"Sancho says 'Tell me what you want to make', echoed by 'Start something
+  new', but there's no obvious button or input. A beginner must guess the whole card is
+  clickable... no strong primary CTA... nothing actually looks like CAD yet."*
+- The Quest: *"Solid, Stock & Cut, Plan, Sancho and the Intent card are unexplained jargon... the
+  center is crowded, text is tiny and low-contrast, and huge empty areas waste space."*
+- The Design workspace: the only thing pointing at a next action is a search box reading
+  *"Search or say what to do..."* and a note reading *"Sketch and make tools come next."*
+
+That is the whole problem in three quotes. The journey is a **separate place** (a screen you leave),
+it **asks before it gives**, and it **speaks in the program's words, not the maker's**.
+
+**S10.1 The journey is not a screen. There is no screen you leave to do it.** The project opens
+with the design and the canvas already there, and every question is asked over that canvas, in the
+task panel or the strip. A person who has to navigate somewhere to "do the journey" will learn to
+skip that place, and they will be right to.
+
+**S10.2 Never ask before showing.** The canvas is never empty. A new project opens with a starter
+body on the stage, framed, with Sancho beside it - something to turn while the first question is
+answered. "Nothing actually looks like CAD yet" is a defect, not a first impression.
+
+**S10.3 Every question has a visible consequence, in the same breath.** If answering changes
+nothing a person can see, it is homework and it will be skipped. Each stage's answer must change
+the canvas or the title block immediately (the table below is the contract).
+
+**S10.4 Every question has a default, and Enter accepts it.** No question is unanswerable, none
+requires a number the person does not know yet, and none blocks. A person can press Enter through
+the whole journey in under a minute and get a sensible project; the answers are then editable in
+place, at any time, with the same effect.
+
+**S10.5 The journey *is* the first use of each tool.** "Draw the outline" is not a step before the
+sketch tool; it is the sketch tool, opened with the plane and the size already filled in from what
+the person said. There is no seam between the guided path and the tools because the guided path
+*runs* the tools. This is the single most important rule in this section: a step that does not
+invoke a real command is a tutorial, and tutorials are what people skip.
+
+**S10.6 Answers are asked at the moment of need, not up front.** Do not ask about material at the
+start. Ask when the first feature needs a thickness, in that feature's task panel, with a default,
+and say what it is for. Anything the project can infer is inferred and shown, never asked.
+
+**S10.7 One primary action, always in one place.** At every moment there is exactly one filled
+button, in the same position (bottom of the step strip, right-aligned), in `accent`, with the verb
+in it: "Draw the outline", "Make it solid", "Next: your materials". It is the only filled control
+on the canvas. Kimi's "no strong primary CTA" is what its absence looks like.
+
+**S10.8 The maker's words, not the program's.** The eight stages are shown in plain words, with the
+program's word available on hover and in search:
+
+| Stage | Shown as | On hover |
+|---|---|---|
+| Intent | **What it is for** | Intent |
+| Space | **Where it goes** | Space |
+| Sketch | **Draw it** | Sketch |
+| Model | **Make it solid** | Model |
+| Material | **What it's made of** | Material |
+| Plan | **How to cut it** | Stock & Cut |
+| Build | **How it goes together** | Build |
+| Log | **What happened** | Log |
+
+"Solid", "Stock & Cut", "Plan" and "Sancho" are not shown to a person who has not met them: each is
+introduced once, in the sentence where it is first used, and never as a label alone.
+
+**S10.9 What each answer changes.** This is the contract behind S10.3. Nothing is asked unless the
+right-hand column exists.
+
+| Stage | The question | What changes on the canvas at once | Where the answer is reused |
+|---|---|---|---|
+| Intent | What is it for? | the title block's description line; Sancho's first remark | the log's opening line; Sancho's findings |
+| Space | Where will it live? | the stage (bench, room, floor) and Sancho's size | snap limits, maximum dimensions |
+| Sketch | What shape? | the profile appears | the extrude's profile |
+| Model | How thick / how tall? | the body appears, hatched | the part in the cut list |
+| Material | What is it made of? | the hatch changes; the wall thickness and stock size follow | cut list, cost, warnings |
+| Plan | How do I cut it? | the boards lay out on a sheet | the shopping list and the offcut count |
+| Build | How does it go together? | the assembly steps number on the model | the printed instructions |
+| Log | What happened? | the finished page appears | the exported document |
+
+**S10.10 Skipping is a collapsed strip, not a different program.** "Skip to designing" collapses
+the strip to a single line ("Steps are hidden. Show them.") and leaves the rail in place, greyed.
+It changes no mode, no layout, no tool. One click brings the steps back, at the same stage, with
+every answer intact.
+
+**S10.11 The skip is honest about what it costs.** When a skipped stage becomes relevant, the strip
+says so once, in terms of the work already done: "You haven't said what it's made of. The wall is
+3 mm; plywood needs 6 mm." Never "please complete your profile". Never twice.
+
+**S10.12 The journey is continuous in place.** Between stages the camera does not move, the layout
+does not change, and the model does not disappear. Progress is the model becoming more complete and
+the title block filling in - not a bar, not a percentage, not a new screen. If a stage transition
+can be noticed at all, it is a line of text changing.
+
+**S10.13 Undo covers the journey.** An answer given in a task panel is one undo step, the same as a
+feature. A person who answers wrongly presses Ctrl+Z and is back where they were, with the
+question still open.
+
 ## The checklist before a UI commit
 
 Answer all fourteen. A "no" is a change, not a note.
