@@ -323,6 +323,37 @@ impl Design {
         )
     }
 
+    /// "Draw a circle": a round outline `diameter_mm` across on the bench top, centred on
+    /// `centre` (mm), one undo step; its diameter a named size ("diameter", "diameter2"), so it
+    /// can be changed later in place. "Make it solid" pulls it up like any outline.
+    pub fn draw_circle(&mut self, centre: (f64, f64), diameter_mm: f64) -> Result<(), String> {
+        let diameter = free_name(&self.size_names(), "diameter");
+        let sketch = self.free_feature_name("Circle");
+        self.run_group(
+            CIRCLE_LABEL,
+            &[
+                size_param(&diameter, diameter_mm, "Diameter (across)"),
+                (
+                    "sketch.create",
+                    serde_json::json!({"plane": "XY", "name": sketch}),
+                ),
+                (
+                    "sketch.circle.center",
+                    serde_json::json!({
+                        "center": [centre.0, centre.1],
+                        "radius": diameter_mm / 2.0
+                    }),
+                ),
+                // A new sketch's first circle is "c1".
+                (
+                    "sketch.dimension",
+                    serde_json::json!({"entities": ["c1"], "type": "diameter", "value": diameter}),
+                ),
+                ("sketch.finish", serde_json::json!({})),
+            ],
+        )
+    }
+
     /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step,
     /// the height a named size ("height") like the outline's.
     pub fn make_solid(&mut self, height_mm: f64) -> Result<(), String> {
@@ -1045,6 +1076,9 @@ pub struct Top {
     pub base: f64,
 }
 
+/// The undo step a drawn circle makes, the same words as its panel's heading.
+pub const CIRCLE_LABEL: &str = "Draw a circle";
+
 /// The undo step a round-over makes, the same words as its panel's heading.
 pub const ROUND_LABEL: &str = "Round over";
 
@@ -1330,6 +1364,47 @@ mod tests {
         d.drill((100.0, 0.0, top.z), 6.0).expect("drills again");
         assert!(d.sizes().iter().any(|s| s.name == "hole2"));
         assert!(d.session.doc.features.iter().any(|f| f.name == "Hole 2"));
+    }
+
+    /// A circle drawn away from the origin and made solid is a disc of exactly that size there;
+    /// its diameter is a named size that changes it in place; it is one undo step.
+    #[test]
+    fn a_circle_made_solid_is_a_disc_and_its_diameter_stays_editable() {
+        let mut d = blank();
+        let steps = d.session.undo.len();
+        d.draw_circle((50.0, 0.0), 100.0).expect("draws");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        assert_eq!(d.undo_label(), Some(CIRCLE_LABEL));
+        assert_eq!(CIRCLE_LABEL, crate::tools::Tool::Circle.heading());
+        assert!(d.has_outline() && !d.has_body());
+        d.make_solid(18.0).expect("pulls up");
+        let disc = |r: f64| std::f64::consts::PI * r * r * 18.0;
+        assert!(
+            (volume(&mut d) - disc(50.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        let top = d.top().expect("a part");
+        assert!(
+            top.min.0.abs() < 1e-6 && (top.max.0 - 100.0).abs() < 1e-6,
+            "{top:?}"
+        );
+        let size = d
+            .sizes()
+            .into_iter()
+            .find(|s| s.name == "diameter")
+            .expect("named");
+        assert_eq!((size.mm, size.note.as_str()), (100.0, "Diameter (across)"));
+        d.set_sizes(&[("diameter".into(), 120.0)]).expect("changes");
+        assert!(
+            (volume(&mut d) - disc(60.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        // A second circle has its own names.
+        d.draw_circle((300.0, 0.0), 40.0).expect("draws again");
+        assert!(d.sizes().iter().any(|s| s.name == "diameter2"));
+        assert!(d.session.doc.features.iter().any(|f| f.name == "Circle 2"));
     }
 
     /// A board 300 x 200 x 18 mm, made the journey's way.

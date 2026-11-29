@@ -1155,13 +1155,15 @@ impl MakerApp {
                     // While the outline panel is open, a drag on the view draws it; while the
                     // hole panel is, a click on the part places it.
                     let tool = self.task.as_ref().map(|t| t.tool);
-                    let drawing = tool == Some(tools::Tool::Outline);
+                    let drawing = matches!(tool, Some(tools::Tool::Outline | tools::Tool::Circle));
                     let placing = tool == Some(tools::Tool::Hole);
                     if let Some(design) = self.design.as_mut() {
                         let view = design.show(ui, render_state.as_ref(), &p, drawing);
                         if let Some(task) = self.task.as_mut() {
                             match task.tool {
-                                tools::Tool::Outline => outline_drag(design, task, &view),
+                                tools::Tool::Outline | tools::Tool::Circle => {
+                                    outline_drag(design, task, &view)
+                                }
                                 tools::Tool::Hole => hole_click(design, task, &view),
                                 tools::Tool::Solid | tools::Tool::Sizes | tools::Tool::Round => {}
                             }
@@ -1185,7 +1187,10 @@ impl MakerApp {
                     ui.painter().text(
                         rect.left_bottom() + vec2(12.0, -10.0),
                         Align2::LEFT_BOTTOM,
-                        if drawing {
+                        if tool == Some(tools::Tool::Circle) {
+                            "drag from the middle: draw the circle \u{b7} right-drag: move \u{b7} \
+                             scroll: zoom"
+                        } else if drawing {
                             "drag: draw the outline \u{b7} right-drag: move \u{b7} scroll: zoom"
                         } else if placing {
                             "click: place the hole \u{b7} drag: turn \u{b7} right-drag: move \u{b7} \
@@ -1231,6 +1236,10 @@ impl MakerApp {
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
             tools::Outcome::Hole { at, diameter_mm } => design.drill(at, diameter_mm),
             tools::Outcome::Round { edges, radius_mm } => design.round_over(edges, radius_mm),
+            tools::Outcome::Circle {
+                centre,
+                diameter_mm,
+            } => design.draw_circle(centre, diameter_mm),
         };
         match result {
             Ok(()) => self.task = None,
@@ -1765,6 +1774,13 @@ mod tests {
         play(&design, &mut task, view, primary, outline_drag);
         assert_eq!(task.preview(), Some(((0.0, 5.0), 200.0, 110.0)));
         assert_eq!(task.drag_from, None, "the drag is over");
+
+        // The same gesture with the circle: its middle where the press was, its reach to where
+        // the pointer let go (228 mm, snapped to 230).
+        let mut circle = tools::TaskPanel::new(tools::Tool::Circle, System::Metric);
+        let primary = gesture(PointerButton::Primary);
+        play(&design, &mut circle, view, primary, outline_drag);
+        assert_eq!(circle.circle_preview(), Some(((-100.0, -50.0), 460.0)));
 
         let mut moved = tools::TaskPanel::new(tools::Tool::Outline, System::Metric);
         let secondary = gesture(PointerButton::Secondary);

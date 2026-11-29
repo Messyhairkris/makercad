@@ -26,7 +26,8 @@ finished program with Kris checking in remotely.** Next is the modelling tools, 
 way: each tool is what a step of the strip runs (S10.5), so "Draw the outline" opens the real sketch
 tool. The section "Where the program stands against this guide" at the end of doc 19 is the order.
 Built so far (2026-11-29): "Draw the outline" (typed, or dragged on the bench and snapped to the
-mat, with a dashed preview), "Make it solid", "Change a size", "Drill a hole" (click on the
+mat, with a dashed preview), "Circle" (dragged from its middle), "Make it solid", "Change a
+size", "Drill a hole" (click on the
 part's top, measured from its edges) and "Round over" (the top edges, the corners or every edge);
 each is one undo step, and every size given is a named size you can change later.
 

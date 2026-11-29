@@ -369,15 +369,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Sketch",
             Act::OpenTool(crate::tools::Tool::Outline),
         )),
-        later(
+        on_design(cmd(
             "sketch.circle",
             "Circle",
-            "",
-            "round disc ring",
+            "Draw a circle",
+            "round disc ring coaster knob lid wheel",
             "Sketch",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Circle),
+        )),
         later(
             "sketch.line",
             "Line",

@@ -38,6 +38,8 @@ pub enum Tool {
     Hole,
     /// Round the part's edges over.
     Round,
+    /// A round outline on the bench top.
+    Circle,
 }
 
 impl Tool {
@@ -49,13 +51,14 @@ impl Tool {
             Tool::Sizes => "Change a size",
             Tool::Hole => crate::design::HOLE_LABEL,
             Tool::Round => crate::design::ROUND_LABEL,
+            Tool::Circle => crate::design::CIRCLE_LABEL,
         }
     }
 
     /// What the panel's button says: the verb, so the button names what will happen (S7.3).
     pub fn verb(self) -> &'static str {
         match self {
-            Tool::Outline => "Draw it",
+            Tool::Outline | Tool::Circle => "Draw it",
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change it",
             Tool::Hole => "Drill it",
@@ -87,6 +90,10 @@ impl Tool {
                 "Round the edges over, as a round-over bit or sandpaper would, so they are kind \
                  to hands. Pick which edges and how round."
             }
+            Tool::Circle => {
+                "Drag on the grid from the middle outward to draw a circle (it snaps to the \
+                 grid), or type how wide it is. Enter keeps it; right-drag moves the view."
+            }
         }
     }
 }
@@ -111,6 +118,11 @@ pub enum Outcome {
     },
     /// Round these edges of the part over by this radius (mm).
     Round { edges: Edges, radius_mm: f64 },
+    /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
+    Circle {
+        centre: (f64, f64),
+        diameter_mm: f64,
+    },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -156,6 +168,22 @@ const NOTHING_TO_DRILL: &str =
 /// What a round-over panel says with no part.
 const NOTHING_TO_ROUND: &str =
     "There is no part to round over yet: draw the outline and make it solid first.";
+
+/// The circle a drag from `a` (its middle) to `b` (mm on the bench top) draws: its middle
+/// snapped to `step`, and its diameter, twice the snapped distance, never less than two steps.
+pub fn dragged_circle(a: (f64, f64), b: (f64, f64), step: f64) -> ((f64, f64), f64) {
+    let centre = (snap(a.0, step), snap(a.1, step));
+    let reach = (b.0 - centre.0).hypot(b.1 - centre.1);
+    (centre, 2.0 * snap(reach, step).max(step))
+}
+
+/// The circle a panel starts with: 100 mm across, or 4 in.
+pub fn circle_default(system: System) -> f64 {
+    match system {
+        System::Metric => 100.0,
+        System::Imperial => 101.6,
+    }
+}
 
 /// The round-over a panel starts with: a small bit's 3 mm, or 1/8 in.
 pub fn round_default(system: System) -> f64 {
@@ -296,17 +324,38 @@ impl TaskPanel {
     }
 
     /// A drag on the view from `a` to `b` (mm on the bench top) sets the outline's place and
-    /// sizes, snapped to the project's grid, written in its system.
+    /// sizes (a rectangle corner to corner, a circle from its middle outward), snapped to the
+    /// project's grid, written in its system.
     pub fn drag(&mut self, a: (f64, f64), b: (f64, f64)) {
-        if self.tool != Tool::Outline || self.rows.len() != 2 {
-            return;
-        }
-        let (centre, w, d) = dragged(a, b, grid_mm(self.system));
-        self.centre = centre;
-        for (row, mm) in self.rows.iter_mut().zip([w, d]) {
+        let step = grid_mm(self.system);
+        let sizes = match (self.tool, self.rows.len()) {
+            (Tool::Outline, 2) => {
+                let (centre, w, d) = dragged(a, b, step);
+                self.centre = centre;
+                vec![w, d]
+            }
+            (Tool::Circle, 1) => {
+                let (centre, across) = dragged_circle(a, b, step);
+                self.centre = centre;
+                vec![across]
+            }
+            _ => return,
+        };
+        for (row, mm) in self.rows.iter_mut().zip(sizes) {
             row.text = system::show(mm, self.system);
         }
         self.refused = None;
+    }
+
+    /// The circle the panel would draw now (its middle and diameter, mm), when its box reads.
+    pub fn circle_preview(&self) -> Option<((f64, f64), f64)> {
+        match self.outcome() {
+            Ok(Outcome::Circle {
+                centre,
+                diameter_mm,
+            }) => Some((centre, diameter_mm)),
+            _ => None,
+        }
     }
 
     /// The outline the panel would draw now (its middle, width and depth, mm), when its boxes
@@ -337,6 +386,11 @@ impl TaskPanel {
                 ],
             ),
             Tool::Solid => Self::with_rows(tool, system, &[("height", "Height", h)]),
+            Tool::Circle => Self::with_rows(
+                tool,
+                system,
+                &[("diameter", "Diameter (across)", circle_default(system))],
+            ),
             // With no part, a hole or round-over panel has nothing to ask ([`TaskPanel::hole`],
             // [`TaskPanel::round`]).
             Tool::Sizes | Tool::Hole | Tool::Round => Self::with_rows(tool, system, &[]),
@@ -386,6 +440,10 @@ impl TaskPanel {
                 centre: self.centre,
                 width_mm: *w,
                 depth_mm: *d,
+            }),
+            (Tool::Circle, [across]) => Ok(Outcome::Circle {
+                centre: self.centre,
+                diameter_mm: *across,
             }),
             (Tool::Solid, [h]) => Ok(Outcome::Solid { height_mm: *h }),
             (Tool::Sizes, _) => Ok(Outcome::Sizes(
@@ -531,6 +589,7 @@ pub const WIDTH: f32 = 300.0;
 ///
 /// * the outline: its rectangle on the bench top, its width beside one edge and its depth beside
 ///   the next;
+/// * a circle: its ring on the bench top, and how wide it is;
 /// * a hole: its circle on the part's top, and the two lines you would mark it out with, from the
 ///   left edge and from the front edge, each with its distance.
 ///
@@ -582,6 +641,22 @@ pub fn paint_preview(
         for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
             let mid = a + (b - a) / 2.0;
             label(mid + (mid.to_vec2() - middle).normalized() * 16.0, mm, "");
+        }
+    }
+    if let Some(((x, y), across)) = panel.circle_preview() {
+        let r = across / 2.0;
+        let Some(ring) = (0..=64)
+            .map(|k| {
+                let a = std::f64::consts::TAU * f64::from(k) / 64.0;
+                to_screen((x + r * a.cos(), y + r * a.sin(), 0.0))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        dashed(&ring);
+        if let Some(rim) = to_screen((x + r, y, 0.0)) {
+            label(rim + vec2(44.0, 0.0), across, " across");
         }
     }
     if let (Some(((x, y, z), diameter)), Some(top)) = (panel.hole_preview(), &panel.top) {
@@ -706,6 +781,28 @@ mod tests {
         ] {
             assert_eq!(dragged(a, b, 10.0), want, "{a:?} to {b:?}");
         }
+    }
+
+    /// The worked examples of a circle's drag: the middle snaps, the reach snaps, and a short drag
+    /// still draws a circle two squares across.
+    #[test]
+    fn a_circle_is_dragged_from_its_middle_outward() {
+        for (a, b, want) in [
+            ((3.0, -4.0), (0.0, 48.0), ((0.0, 0.0), 100.0)),
+            ((52.0, 0.0), (52.0, 33.0), ((50.0, 0.0), 60.0)),
+            ((0.0, 0.0), (30.0, 40.0), ((0.0, 0.0), 100.0)),
+            ((0.0, 0.0), (1.0, 1.0), ((0.0, 0.0), 20.0)),
+        ] {
+            assert_eq!(dragged_circle(a, b, 10.0), want, "{a:?} to {b:?}");
+        }
+        let mut m = TaskPanel::new(Tool::Circle, System::Metric);
+        assert_eq!(texts(&m), ["100 mm"]);
+        m.drag((52.0, 0.0), (52.0, 33.0));
+        assert_eq!(texts(&m), ["60 mm"]);
+        assert_eq!(m.circle_preview(), Some(((50.0, 0.0), 60.0)));
+        assert_eq!(m.preview(), None, "not a rectangle");
+        let i = TaskPanel::new(Tool::Circle, System::Imperial);
+        assert_eq!(i.rows[0].text, system::show(101.6, System::Imperial));
     }
 
     #[test]

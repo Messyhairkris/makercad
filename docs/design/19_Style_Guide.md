@@ -529,11 +529,14 @@ evidence):
   every edge of the part, and how round; the chosen edges are drawn heavy before the bit goes
   in; one undo step, its radius a named size; a radius too big for the part is refused with
   the kernel's largest that fits.
+- "Circle" (command search: "a round coaster", "disc"): a round outline dragged from its middle
+  outward or typed as a diameter, snapped and previewed like the rectangle; "Make it solid"
+  pulls it up the same way; its diameter a named size.
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: other shapes (circle, from points), other planes, holes
-   that stop short and screw-sized holes ("for an M4"), picking single edges to round. Each one is opened by a step or by command search, never only from a menu.
+1. **More of the modelling tools**: shapes from points, other planes, holes that stop short
+   and screw-sized holes ("for an M4"), picking single edges to round. Each one is opened by a step or by command search, never only from a menu.
    The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
    inch.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
