@@ -1158,6 +1158,10 @@ impl MakerApp {
                     let tool = self.task.as_ref().map(|t| t.tool);
                     let drawing = matches!(tool, Some(tools::Tool::Outline | tools::Tool::Circle));
                     let placing = tool == Some(tools::Tool::Hole);
+                    let picking = self
+                        .task
+                        .as_ref()
+                        .is_some_and(tools::TaskPanel::picks_edges);
                     if let Some(design) = self.design.as_mut() {
                         let view = design.show(ui, render_state.as_ref(), &p, drawing);
                         if let Some(task) = self.task.as_mut() {
@@ -1166,7 +1170,8 @@ impl MakerApp {
                                     outline_drag(design, task, &view)
                                 }
                                 tools::Tool::Hole => hole_click(design, task, &view),
-                                tools::Tool::Solid | tools::Tool::Sizes | tools::Tool::Round => {}
+                                tools::Tool::Round => edge_click(design, task, &view),
+                                tools::Tool::Solid | tools::Tool::Sizes => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
@@ -1197,6 +1202,9 @@ impl MakerApp {
                         } else if drawing {
                             "drag: draw the outline \u{b7} right-drag: turn \u{b7} middle-drag: \
                              move \u{b7} scroll: zoom"
+                        } else if picking {
+                            "click an edge: pick it (again: put it back) \u{b7} drag: turn \u{b7} \
+                             middle-drag: move \u{b7} scroll: zoom"
                         } else if placing {
                             "click: place the hole \u{b7} drag: turn \u{b7} middle-drag: move \
                              \u{b7} scroll: zoom"
@@ -1244,7 +1252,11 @@ impl MakerApp {
                 diameter_mm,
                 depth_mm,
             } => design.drill(at, diameter_mm, depth_mm),
-            tools::Outcome::Round { edges, radius_mm } => design.round_over(edges, radius_mm),
+            tools::Outcome::Round {
+                edges,
+                radius_mm,
+                picked,
+            } => design.round_over(edges, radius_mm, &picked),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,
@@ -1337,6 +1349,31 @@ fn hole_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui:
         .and_then(|at| design.on_plane(view.rect, at, z))
     {
         task.place(p);
+    }
+}
+
+/// The pointer over the view while "Round over" picks edges: the edge under it is shown, found
+/// again only when the pointer moves (each look is one exact ray against the part), and a click
+/// picks it or puts it back.
+fn edge_click(design: &mut design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
+    if !task.picks_edges() {
+        task.hover = None;
+        return;
+    }
+    let Some(body) = task.top.as_ref().map(|t| t.body.clone()) else {
+        return;
+    };
+    let moved = view.ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+    let clicked = view.clicked_by(egui::PointerButton::Primary);
+    match view.hover_pos() {
+        None => task.hover = None,
+        Some(at) if moved || clicked => task.hover = design.edge_at(view.rect, at, &body),
+        Some(_) => {}
+    }
+    if clicked {
+        if let Some(edge) = task.hover {
+            task.toggle(edge);
+        }
     }
 }
 

@@ -444,17 +444,29 @@ impl Design {
     /// round-over bit would, one undo step. The radius is a named size ("roundover", then
     /// "roundover2"). A
     /// radius too big for the part is refused by the kernel, which names the largest that fits.
-    pub fn round_over(&mut self, which: Edges, radius_mm: f64) -> Result<(), String> {
+    pub fn round_over(
+        &mut self,
+        which: Edges,
+        radius_mm: f64,
+        picked: &[PickedEdge],
+    ) -> Result<(), String> {
         let top = self
             .top()
             .ok_or_else(|| "there is no part to round over".to_string())?;
         // Not "round": that is a function of the engine's expressions, so no size may take it.
         let radius = free_name(&self.size_names(), "roundover");
         let feature = self.free_feature_name(ROUND_LABEL);
-        let points: Vec<[f64; 3]> = edge_segments(&top, which)
-            .iter()
-            .map(|[a, b]| [(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0])
-            .collect();
+        let points: Vec<[f64; 3]> = if which == Edges::Picked {
+            picked.iter().map(|e| [e.mid.0, e.mid.1, e.mid.2]).collect()
+        } else {
+            edge_segments(&top, which)
+                .iter()
+                .map(|[a, b]| [(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0])
+                .collect()
+        };
+        if points.is_empty() {
+            return Err("no edges were picked".into());
+        }
         self.run_group(
             ROUND_LABEL,
             &[
@@ -470,6 +482,85 @@ impl Design {
                 ),
             ],
         )
+    }
+
+    /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
+    /// point halfway along it, which picks it. A closed edge (a circle) starts where it ends.
+    pub fn edges_of(&mut self, body: &str) -> Vec<PickedEdge> {
+        let Ok(listed) = self
+            .session
+            .execute("model.edges", &serde_json::json!({ "body": body }))
+        else {
+            return Vec::new();
+        };
+        let point = |v: Option<&Value>| -> Option<(f64, f64, f64)> {
+            let a = v?.as_array()?;
+            Some((
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+            ))
+        };
+        listed
+            .get("edges")
+            .and_then(Value::as_array)
+            .map(|edges| {
+                edges
+                    .iter()
+                    .filter_map(|e| {
+                        let mid = point(e.get("mid"))?;
+                        Some(PickedEdge {
+                            start: point(e.get("start")).unwrap_or(mid),
+                            mid,
+                            end: point(e.get("end")).unwrap_or(mid),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The edge of `body` a click at `at` in the view `rect` means: the view's ray meets the part
+    /// (`view.pick`, on its exact faces, so an edge behind it is never taken), and the edge
+    /// nearest that point is the one, when it shows within [`EDGE_REACH`] points of the pointer.
+    pub fn edge_at(&mut self, rect: Rect, at: egui::Pos2, body: &str) -> Option<PickedEdge> {
+        let (o, d) = self.camera.ray(
+            f64::from(at.x - rect.min.x),
+            f64::from(at.y - rect.min.y),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        let picked = self
+            .session
+            .execute(
+                "view.pick",
+                &serde_json::json!({"rays": [{"origin": [o.x, o.y, o.z], "dir": [d.x, d.y, d.z]}]}),
+            )
+            .ok()?;
+        let hit = picked.get("hits")?.as_array()?.first()?;
+        if hit.get("body").and_then(Value::as_str) != Some(body) {
+            return None;
+        }
+        let p = hit.get("point")?.as_array()?;
+        let p = (
+            p.first()?.as_f64()?,
+            p.get(1)?.as_f64()?,
+            p.get(2)?.as_f64()?,
+        );
+        let nearest = self
+            .edges_of(body)
+            .into_iter()
+            .min_by(|a, b| a.distance_to(p).total_cmp(&b.distance_to(p)))?;
+        let shown: Vec<egui::Pos2> = nearest
+            .polyline()
+            .iter()
+            .filter_map(|&q| self.on_screen(rect, q))
+            .collect();
+        let reach = shown
+            .windows(2)
+            .map(|w| segment_distance(at, w[0], w[1]))
+            .fold(f32::INFINITY, f32::min);
+        (reach <= EDGE_REACH).then_some(nearest)
     }
 
     /// A feature name not taken yet: `base`, then "`base` 2", "`base` 3".
@@ -1171,11 +1262,13 @@ pub enum Edges {
     All,
     /// The four upright corners.
     Upright,
+    /// The edges clicked on the part, one by one.
+    Picked,
 }
 
 impl Edges {
     /// Every choice, in the panel's order.
-    pub const ALL: [Edges; 3] = [Edges::Top, Edges::Upright, Edges::All];
+    pub const ALL: [Edges; 4] = [Edges::Top, Edges::Upright, Edges::All, Edges::Picked];
 
     /// The choice in the panel.
     pub fn words(self) -> &'static str {
@@ -1183,8 +1276,64 @@ impl Edges {
             Edges::Top => "The top edges",
             Edges::Upright => "The corners",
             Edges::All => "Every edge",
+            Edges::Picked => "The ones I click",
         }
     }
+}
+
+/// How near the pointer must be to an edge, on screen, for a click to pick it (points).
+pub const EDGE_REACH: f32 = 12.0;
+
+/// One edge of a part as the kernel lists it: where it starts, the point halfway along it (which
+/// names it to `solid.fillet`), and where it ends (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PickedEdge {
+    pub start: (f64, f64, f64),
+    pub mid: (f64, f64, f64),
+    pub end: (f64, f64, f64),
+}
+
+impl PickedEdge {
+    /// The edge drawn as two straight pieces through its middle: exact for a straight edge, a
+    /// fair sketch of a curved one.
+    pub fn polyline(&self) -> [(f64, f64, f64); 3] {
+        [self.start, self.mid, self.end]
+    }
+
+    /// How far `p` is from the edge (mm), along its two pieces.
+    pub fn distance_to(&self, p: (f64, f64, f64)) -> f64 {
+        let to = |a: (f64, f64, f64), b: (f64, f64, f64)| {
+            let ab = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+            let ap = (p.0 - a.0, p.1 - a.1, p.2 - a.2);
+            let len2 = ab.0 * ab.0 + ab.1 * ab.1 + ab.2 * ab.2;
+            let t = if len2 > 0.0 {
+                ((ap.0 * ab.0 + ap.1 * ab.1 + ap.2 * ab.2) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = (a.0 + ab.0 * t, a.1 + ab.1 * t, a.2 + ab.2 * t);
+            ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2) + (p.2 - q.2).powi(2)).sqrt()
+        };
+        to(self.start, self.mid).min(to(self.mid, self.end))
+    }
+
+    /// Whether this is the same edge as `other` (the same middle, to a hundredth of a mm).
+    pub fn same(&self, other: &PickedEdge) -> bool {
+        let (a, b) = (self.mid, other.mid);
+        (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01 && (a.2 - b.2).abs() < 0.01
+    }
+}
+
+/// How far `p` is from the segment `a`–`b` on screen (points).
+fn segment_distance(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_sq();
+    let t = if len2 > 0.0 {
+        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + ab * t)).length()
 }
 
 /// The straight edges of a part's box that `which` names, each by its two ends (mm).
@@ -1206,6 +1355,8 @@ pub fn edge_segments(top: &Top, which: Edges) -> Vec<[(f64, f64, f64); 2]> {
         Edges::Top => ring(top.z).collect(),
         Edges::Upright => upright.to_vec(),
         Edges::All => ring(top.z).chain(ring(top.base)).chain(upright).collect(),
+        // Picked edges are the panel's own list, not the box's.
+        Edges::Picked => Vec::new(),
     }
 }
 
@@ -1594,7 +1745,7 @@ mod tests {
 
         let mut d = board();
         let steps = d.session.undo.len();
-        d.round_over(Edges::Upright, 20.0)
+        d.round_over(Edges::Upright, 20.0, &[])
             .expect("rounds the corners");
         assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
         assert_eq!(d.undo_label(), Some(ROUND_LABEL));
@@ -1609,7 +1760,8 @@ mod tests {
         assert_eq!((round.mm, round.note.as_str()), (20.0, "Round-over radius"));
 
         let mut d = board();
-        d.round_over(Edges::Top, 3.0).expect("rounds the top edges");
+        d.round_over(Edges::Top, 3.0, &[])
+            .expect("rounds the top edges");
         let taken = board_mm3 - volume(&mut d);
         // Along the 1000 mm of edge, less what the mitres at the four corners save.
         let (most, least) = (section(3.0) * 1000.0, section(3.0) * (1000.0 - 8.0 * 3.0));
@@ -1621,11 +1773,56 @@ mod tests {
         let mut d = board();
         let steps = d.session.undo.len();
         let why = d
-            .round_over(Edges::All, 10.0)
+            .round_over(Edges::All, 10.0, &[])
             .expect_err("10 + 10 is more than 18");
         assert!(why.contains("solid.fillet"), "{why}");
         assert_eq!(d.session.undo.len(), steps, "nothing changed");
         assert!((volume(&mut d) - board_mm3).abs() < 1.0);
+    }
+
+    /// A click on the part's top just inside its front edge picks that edge, as the kernel lists
+    /// it; a click in the middle of the top, far from every edge, picks none; one off the part
+    /// picks none. Rounding the one picked edge takes off its section along it, no more.
+    #[test]
+    fn a_click_near_an_edge_picks_it_and_only_it_is_rounded() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        let mut d = board();
+        // Framed on the part, as a person picking its edges would have it: from the opening view,
+        // which shows the bench and Sancho too, the board is a few dozen points across and every
+        // point of it is near an edge.
+        d.fit_view();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let top = d.top().expect("a part");
+        // A point on the top 2 mm in from the front edge, at its middle.
+        let near = d.on_screen(rect, (0.0, -98.0, 18.0)).expect("seen");
+        let edge = d.edge_at(rect, near, &top.body).expect("an edge");
+        assert!(
+            edge.mid.0.abs() < 1e-6
+                && (edge.mid.1 + 100.0).abs() < 1e-6
+                && (edge.mid.2 - 18.0).abs() < 1e-6,
+            "{edge:?}"
+        );
+        let middle = d.on_screen(rect, (0.0, 0.0, 18.0)).expect("seen");
+        assert_eq!(
+            d.edge_at(rect, middle, &top.body),
+            None,
+            "far from every edge"
+        );
+        assert_eq!(
+            d.edge_at(rect, pos2(5.0, 5.0), &top.body),
+            None,
+            "off the part"
+        );
+
+        d.round_over(Edges::Picked, 5.0, &[edge])
+            .expect("rounds the one edge");
+        let taken = board_mm3 - volume(&mut d);
+        let along = (1.0 - std::f64::consts::FRAC_PI_4) * 25.0 * 300.0;
+        assert!((taken - along).abs() < 1.0, "{taken} vs {along}");
+        assert!(
+            d.round_over(Edges::Picked, 5.0, &[]).is_err(),
+            "nothing picked, nothing rounded"
+        );
     }
 
     #[test]

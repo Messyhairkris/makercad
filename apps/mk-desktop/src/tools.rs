@@ -16,7 +16,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::{edge_segments, Edges, Size, Top};
+use crate::design::{edge_segments, Edges, PickedEdge, Size, Top};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -88,7 +88,7 @@ impl Tool {
             }
             Tool::Round => {
                 "Round the edges over, as a round-over bit or sandpaper would, so they are kind \
-                 to hands. Pick which edges and how round."
+                 to hands. Pick which edges, or click them on the part, and how round."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -118,8 +118,13 @@ pub enum Outcome {
         diameter_mm: f64,
         depth_mm: Option<f64>,
     },
-    /// Round these edges of the part over by this radius (mm).
-    Round { edges: Edges, radius_mm: f64 },
+    /// Round these edges of the part over by this radius (mm); `picked` are the clicked ones
+    /// when `edges` is [`Edges::Picked`].
+    Round {
+        edges: Edges,
+        radius_mm: f64,
+        picked: Vec<PickedEdge>,
+    },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
     Circle {
         centre: (f64, f64),
@@ -165,7 +170,15 @@ pub struct TaskPanel {
     pub stops_short: bool,
     /// The screw a hole was sized for, if one was picked ("M4"): it filled in the diameter.
     pub screw: Option<&'static str>,
+    /// The edges clicked for "Round over", in the order they were clicked.
+    pub picked: Vec<PickedEdge>,
+    /// The edge under the pointer, which a click would pick.
+    pub hover: Option<PickedEdge>,
 }
+
+/// What a round-over panel set to "The ones I click" says before any edge is clicked.
+pub const NOTHING_PICKED: &str =
+    "Click the edges to round on the part. A click picks one; a second click on it puts it back.";
 
 /// The screws a hole can be sized for: the metric sizes a household drawer holds.
 pub const SCREWS: [&str; 5] = ["M3", "M4", "M5", "M6", "M8"];
@@ -277,7 +290,24 @@ impl TaskPanel {
             refused: None,
             stops_short: false,
             screw: None,
+            picked: Vec::new(),
+            hover: None,
         }
+    }
+
+    /// Whether a click on the part picks an edge: a round-over set to "The ones I click".
+    pub fn picks_edges(&self) -> bool {
+        self.tool == Tool::Round && self.edges == Edges::Picked && self.top.is_some()
+    }
+
+    /// A click on `edge`: picks it, or puts it back when it was picked already.
+    pub fn toggle(&mut self, edge: PickedEdge) {
+        if let Some(i) = self.picked.iter().position(|e| e.same(&edge)) {
+            self.picked.remove(i);
+        } else {
+            self.picked.push(edge);
+        }
+        self.refused = None;
     }
 
     /// "Round over" on the part whose box is `top`: its top edges, 3 mm (1/8 in).
@@ -509,9 +539,17 @@ impl TaskPanel {
                 })
             }
             (Tool::Hole, []) => Err(NOTHING_TO_DRILL.into()),
+            (Tool::Round, [_]) if self.picks_edges() && self.picked.is_empty() => {
+                Err(NOTHING_PICKED.into())
+            }
             (Tool::Round, [radius]) if self.top.is_some() => Ok(Outcome::Round {
                 edges: self.edges,
                 radius_mm: *radius,
+                picked: if self.edges == Edges::Picked {
+                    self.picked.clone()
+                } else {
+                    Vec::new()
+                },
             }),
             (Tool::Round, _) => Err(NOTHING_TO_ROUND.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
@@ -591,11 +629,19 @@ impl TaskPanel {
                     .strong()
                     .color(p.ink),
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for which in Edges::ALL {
                     ui.selectable_value(&mut self.edges, which, which.words());
                 }
             });
+            if self.edges == Edges::Picked {
+                let said = match self.picked.len() {
+                    0 => NOTHING_PICKED.to_string(),
+                    1 => "1 edge picked. Click another, or click it again to put it back.".into(),
+                    n => format!("{n} edges picked. Click one again to put it back."),
+                };
+                ui.label(RichText::new(said).size(11.0).color(p.muted));
+            }
             ui.add_space(4.0);
         }
         if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
@@ -784,11 +830,36 @@ pub fn paint_preview(
             label(rim + vec2(34.0, 0.0), diameter, " hole");
         }
     }
-    if let (Some(top), Ok(Outcome::Round { edges, radius_mm })) = (&panel.top, panel.outcome()) {
+    // The edge under the pointer, which a click would pick: a plain line, lighter than a pick.
+    if panel.picks_edges() {
+        if let Some(edge) = &panel.hover {
+            let shown: Option<Vec<_>> = edge.polyline().iter().map(|&q| to_screen(q)).collect();
+            if let Some(shown) = shown {
+                painter.add(egui::Shape::line(
+                    shown,
+                    Stroke::new(theme::line::EDGE, p.ink),
+                ));
+            }
+        }
+    }
+    if let (
+        Some(top),
+        Ok(Outcome::Round {
+            edges,
+            radius_mm,
+            picked,
+        }),
+    ) = (&panel.top, panel.outcome())
+    {
         // The edges it takes, heavy, as a pencil line along each one before the bit goes in.
         let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
         let mut first = None;
-        for [a, b] in edge_segments(top, edges) {
+        let pieces = edge_segments(top, edges).into_iter().chain(
+            picked
+                .iter()
+                .flat_map(|e| [[e.start, e.mid], [e.mid, e.end]]),
+        );
+        for [a, b] in pieces {
             if let (Some(a), Some(b)) = (to_screen(a), to_screen(b)) {
                 painter.line_segment([a, b], heavy);
                 first.get_or_insert(a + (b - a) / 2.0);
@@ -937,7 +1008,8 @@ mod tests {
             m.outcome(),
             Ok(Outcome::Round {
                 edges: Edges::Top,
-                radius_mm: 3.0
+                radius_mm: 3.0,
+                picked: Vec::new()
             })
         );
         m.edges = Edges::All;
@@ -946,7 +1018,8 @@ mod tests {
             m.outcome(),
             Ok(Outcome::Round {
                 edges: Edges::All,
-                radius_mm: 6.0
+                radius_mm: 6.0,
+                picked: Vec::new()
             })
         );
         let i = TaskPanel::round(board_top(), System::Imperial);
@@ -977,6 +1050,39 @@ mod tests {
             TaskPanel::new(Tool::Hole, System::Metric).outcome(),
             Err(NOTHING_TO_DRILL.to_string()),
             "no part, nothing to ask"
+        );
+    }
+
+    /// "The ones I click": nothing picked is refused with what to do; a click picks an edge, a
+    /// second click on the same edge puts it back; the outcome carries the picks in order.
+    #[test]
+    fn round_over_picks_edges_one_click_at_a_time() {
+        let edge = |x: f64| PickedEdge {
+            start: (x - 1.0, -100.0, 18.0),
+            mid: (x, -100.0, 18.0),
+            end: (x + 1.0, -100.0, 18.0),
+        };
+        let mut m = TaskPanel::round(board_top(), System::Metric);
+        assert!(!m.picks_edges(), "the top edges until told otherwise");
+        m.edges = Edges::Picked;
+        assert!(m.picks_edges());
+        assert_eq!(m.outcome(), Err(NOTHING_PICKED.to_string()));
+        m.toggle(edge(0.0));
+        m.toggle(edge(50.0));
+        m.toggle(edge(0.0));
+        assert_eq!(m.picked, vec![edge(50.0)], "the second click put it back");
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Round {
+                edges: Edges::Picked,
+                radius_mm: 3.0,
+                picked: vec![edge(50.0)]
+            })
+        );
+        m.edges = Edges::Top;
+        assert!(
+            matches!(m.outcome(), Ok(Outcome::Round { picked, .. }) if picked.is_empty()),
+            "picks count only while picking"
         );
     }
 
