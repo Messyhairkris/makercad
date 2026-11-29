@@ -151,7 +151,7 @@ impl Design {
                 None
             }
         };
-        let body = design_box(&session).is_some();
+        let body = has_bodies(&session);
         let mut design = Self {
             name: name.into(),
             about: None,
@@ -234,9 +234,88 @@ impl Design {
     /// Runs one command on the design (the engine's command surface) and redraws.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, String> {
         let result = self.session.execute(id, params).map_err(|e| e.to_string());
+        self.body = has_bodies(&self.session);
         self.scene_dirty = true;
         self.picture_dirty = true;
         result
+    }
+
+    /// Runs `steps` (command, parameters) as **one** undo step called `label` (doc 19 S10.13: an
+    /// answer in a task panel is one step, the same as a feature). If any step fails, the design
+    /// goes back to how it was before the first, undo history included, and the error is returned.
+    pub fn run_group(&mut self, label: &str, steps: &[(&str, Value)]) -> Result<(), String> {
+        let mark = self.session.undo.len();
+        let was_empty = design_box(&self.session).is_none();
+        let checkpoint = self.session.checkpoint();
+        for (id, params) in steps {
+            if let Err(e) = self.session.execute(id, params) {
+                let back = self.session.restore_checkpoint(checkpoint);
+                self.scene_dirty = true;
+                self.picture_dirty = true;
+                return Err(match back {
+                    Ok(()) => format!("{id}: {e}"),
+                    Err(b) => format!("{id}: {e} (and going back failed: {b})"),
+                });
+            }
+        }
+        self.session.drop_checkpoint(checkpoint);
+        // The first step's snapshot is the design before the group: keep it, name it, and let
+        // the group's later steps fold into it.
+        if self.session.undo.len() > mark {
+            self.session.undo.truncate(mark + 1);
+            if let Some(step) = self.session.undo.get_mut(mark) {
+                step.label = label.to_string();
+            }
+        }
+        self.body = has_bodies(&self.session);
+        // The first thing drawn changes the stage (a small part gets the bench under it), so the
+        // view is framed once then; after that the camera stays where it is (S10.12).
+        if was_empty && design_box(&self.session).is_some() {
+            self.home_view();
+        }
+        self.scene_dirty = true;
+        self.picture_dirty = true;
+        Ok(())
+    }
+
+    /// "Draw the outline": a `width_mm` by `depth_mm` rectangle on the XY plane (the bench top),
+    /// centred on the origin, as SolidCraft's own sketch commands, one undo step.
+    pub fn draw_outline(&mut self, width_mm: f64, depth_mm: f64) -> Result<(), String> {
+        let (hw, hd) = (width_mm / 2.0, depth_mm / 2.0);
+        self.run_group(
+            crate::journey::OUTLINE_VERB,
+            &[
+                (
+                    "sketch.create",
+                    serde_json::json!({"plane": "XY", "name": "Outline"}),
+                ),
+                (
+                    "sketch.rectangle.two_point",
+                    serde_json::json!({"p0": [-hw, -hd], "p1": [hw, hd]}),
+                ),
+                ("sketch.finish", serde_json::json!({})),
+            ],
+        )
+    }
+
+    /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step.
+    pub fn make_solid(&mut self, height_mm: f64) -> Result<(), String> {
+        self.run_group(
+            crate::journey::SOLID_VERB,
+            &[(
+                "solid.extrude",
+                serde_json::json!({"distance": height_mm, "operation": "new"}),
+            )],
+        )
+    }
+
+    /// Whether the design has an outline: a sketch on its timeline.
+    pub fn has_outline(&self) -> bool {
+        self.session
+            .doc
+            .features
+            .iter()
+            .any(|f| matches!(f.kind, solidcraft_doc::FeatureKind::Sketch { .. }))
     }
 
     /// The opening view: the design, its stage and Sancho, so its size reads at once.
@@ -443,7 +522,7 @@ impl Design {
     /// The design, its stage and Sancho as one scene, and the box around all of it.
     fn build_scene(&mut self) -> Result<(Scene, Bounds, bool), String> {
         let design = design_box(&self.session);
-        self.body = design.is_some();
+        self.body = has_bodies(&self.session);
         let half = self
             .sancho
             .as_ref()
@@ -699,6 +778,16 @@ fn same_view(a: &Camera, b: &Camera) -> bool {
 }
 
 /// The design's box (min, max), or `None` while it is empty.
+/// Whether the design has a shown body. Not [`design_box`]: the engine's bounds count the sketches
+/// it draws too, and an outline is not yet a part.
+fn has_bodies(session: &Session) -> bool {
+    session.world_state().is_ok_and(|st| {
+        st.bodies
+            .iter()
+            .any(|body| session.body_visible(&body.name))
+    })
+}
+
 fn design_box(session: &Session) -> Option<(Vec3, Vec3)> {
     solidcraft_engine::view::bounds(session)
         .ok()
@@ -749,6 +838,66 @@ mod tests {
         d.redo().expect("redo");
         assert_eq!(d.undo_label(), Some(last.as_str()));
         assert_eq!(d.redo_label(), None);
+    }
+
+    fn blank() -> Design {
+        Design::from_script("Spice rack", &serde_json::json!({"commands": []}))
+            .expect("an empty design starts")
+    }
+
+    /// The journey's first two tools on an empty design, as a person would run them: an outline,
+    /// then a body, each one undo step with the step's own name (doc 19 S10.13).
+    #[test]
+    fn the_outline_and_make_it_solid_are_one_undo_step_each() {
+        let mut d = blank();
+        assert!(!d.has_outline() && !d.has_body());
+        let before = d.session.undo.len();
+
+        d.draw_outline(300.0, 200.0).expect("the outline draws");
+        assert!(
+            d.has_outline() && !d.has_body(),
+            "an outline is not yet a part"
+        );
+        assert!(
+            design_box(&d.session).is_some(),
+            "but it is drawn, so the stage has a size"
+        );
+        assert_eq!(d.session.undo.len(), before + 1, "three commands, one step");
+        assert_eq!(d.undo_label(), Some(crate::journey::OUTLINE_VERB));
+
+        d.make_solid(18.0).expect("it pulls up");
+        assert!(d.has_body());
+        assert_eq!(d.session.undo.len(), before + 2);
+        assert_eq!(d.undo_label(), Some(crate::journey::SOLID_VERB));
+        let (min, max) = design_box(&d.session).expect("a body");
+        let size = [max.x - min.x, max.y - min.y, max.z - min.z];
+        for (got, want) in size.iter().zip([300.0, 200.0, 18.0]) {
+            assert!((got - want).abs() < 1e-6, "{size:?}");
+        }
+
+        // One undo takes the body back and leaves the outline; a second takes the outline.
+        d.undo().expect("undo");
+        assert!(!d.has_body() && d.has_outline());
+        d.undo().expect("undo");
+        assert!(!d.has_outline() && !d.has_body());
+    }
+
+    #[test]
+    fn a_failing_group_leaves_the_design_and_its_history_as_they_were() {
+        let mut d = blank();
+        d.draw_outline(120.0, 80.0).expect("draws");
+        let (undo, features) = (d.session.undo.len(), d.session.doc.features.len());
+        let refused = d.run_group(
+            "Broken",
+            &[
+                ("sketch.create", serde_json::json!({"plane": "XY"})),
+                ("no.such.command", serde_json::json!({})),
+            ],
+        );
+        assert!(refused.unwrap_err().starts_with("no.such.command: "));
+        assert_eq!(d.session.undo.len(), undo);
+        assert_eq!(d.session.doc.features.len(), features);
+        assert_eq!(d.undo_label(), Some(crate::journey::OUTLINE_VERB));
     }
 
     #[test]

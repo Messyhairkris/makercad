@@ -123,6 +123,8 @@ pub enum Act {
     ShowSteps(bool),
     /// Go to where a stage's work happens (the Project rail).
     GoToStage(crate::journey::Stage),
+    /// Open a modelling tool's task panel (doc 19 S2.4).
+    OpenTool(crate::tools::Tool),
     /// Not built yet.
     Later(Later),
 }
@@ -359,15 +361,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "P1",
             TOOLS_NEXT,
         ),
-        later(
+        on_design(cmd(
             "sketch.rect",
             "Rectangle",
-            "",
-            "box square rect oblong",
+            "Draw the outline",
+            "box square rect oblong outline draw shape profile",
             "Sketch",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Outline),
+        )),
         later(
             "sketch.circle",
             "Circle",
@@ -395,15 +396,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "P1",
             TOOLS_NEXT,
         ),
-        later(
+        on_design(cmd(
             "make.extrude",
             "Pull up",
             "Extrude",
-            "push pull raise thicker thinner taller shorter height thickness",
+            "push pull raise thicker thinner taller shorter height thickness make it solid",
             "Make",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Solid),
+        )),
         later(
             "make.hole",
             "Drill a hole",

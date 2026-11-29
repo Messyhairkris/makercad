@@ -684,8 +684,15 @@ pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option
 /// The step strip (doc 19 S5, register P1): the one next action, its why, and the one filled
 /// accent button that does it (S10.7). When the command is not built yet the strip says when it
 /// comes instead of offering a button that does nothing. `shown` false folds it to one line
-/// (S10.10). Returns what was clicked.
-pub fn step_strip(ui: &mut Ui, kit: &mut Kit<'_>, step: Option<&Step>, shown: bool) -> Option<Act> {
+/// (S10.10). While the step's task panel is open (`tool_open`) the panel's button is the one
+/// accent, so the strip points at the panel instead. Returns what was clicked.
+pub fn step_strip(
+    ui: &mut Ui,
+    kit: &mut Kit<'_>,
+    step: Option<&Step>,
+    shown: bool,
+    tool_open: bool,
+) -> Option<Act> {
     let mut act = None;
     if !shown {
         ui.horizontal_centered(|ui| {
@@ -762,6 +769,13 @@ pub fn step_strip(ui: &mut Ui, kit: &mut Kit<'_>, step: Option<&Step>, shown: bo
             }
             ui.add_space(12.0);
             match (step.act, step.comes_in) {
+                (Some(_), _) if tool_open => {
+                    ui.label(
+                        RichText::new("Fill in the panel on the left, then press Enter")
+                            .size(11.0)
+                            .color(kit.p.muted),
+                    );
+                }
                 (Some(a), _) => {
                     let label = RichText::new(step.verb)
                         .size(13.0)

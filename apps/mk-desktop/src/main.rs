@@ -4,7 +4,8 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--msaa 1|2|4] [--windowed] [--screenshot PATH]
+//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|solid]]
+//!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
 //!
@@ -21,7 +22,9 @@
 //! tools; `--when` (with `--workshop` or `--quest`) also opens the "when can you use it?" form on a
 //! tool; `--typed` (with `--quest`) types a size in feet and inches on the sizes step, to show it
 //! being turned into the project's measuring system; `--direct` starts in Direct mode (no Project
-//! rail or step strip, doc 19 S4) whatever was saved; `--search` opens command
+//! rail or step strip, doc 19 S4) whatever was saved; `--blank` opens an empty design, a new
+//! project's first moment (`--journey N` takes the first N steps with their default answers: 1
+//! draws the outline, 2 also makes it solid; `--tool` opens that tool's task panel); `--search` opens command
 //! search with TEXT typed; `--msaa` sets the view's anti-aliasing samples per pixel (by default 1
 //! while the view moves, and a still view is drawn once supersampled); `--windowed` does not
 //! maximize. `--screenshot` draws the window,
@@ -52,6 +55,9 @@ struct Args {
     when: bool,
     typed: bool,
     direct: bool,
+    blank: bool,
+    journey: usize,
+    tool: Option<mk_desktop::tools::Tool>,
     search: Option<String>,
     msaa: Option<u32>,
     windowed: bool,
@@ -80,6 +86,9 @@ fn parse_args() -> Result<Args, String> {
         when: false,
         typed: false,
         direct: false,
+        blank: false,
+        journey: 0,
+        tool: None,
         search: None,
         msaa: None,
         windowed: false,
@@ -131,6 +140,23 @@ fn parse_args() -> Result<Args, String> {
             "--when" => a.when = true,
             "--typed" => a.typed = true,
             "--direct" => a.direct = true,
+            "--blank" => a.blank = true,
+            "--journey" => {
+                let v = value()?;
+                let n: usize = v.parse().map_err(|_| format!("--journey STEPS, not {v}"))?;
+                if n > 2 {
+                    return Err(format!("--journey {v} is out of range (0 to 2 steps)"));
+                }
+                a.journey = n;
+            }
+            "--tool" => {
+                let v = value()?;
+                a.tool = Some(match v.as_str() {
+                    "outline" => mk_desktop::tools::Tool::Outline,
+                    "solid" => mk_desktop::tools::Tool::Solid,
+                    _ => return Err(format!("--tool outline or solid, not {v}")),
+                });
+            }
             "--search" => a.search = Some(value()?),
             "--msaa" => {
                 let v = value()?;
@@ -243,6 +269,9 @@ fn main() {
         when: args.when,
         typed: args.typed,
         direct: args.direct,
+        blank: args.blank,
+        journey: args.journey,
+        tool: args.tool,
     };
     let result = eframe::run_native(
         "MakerCAD",

@@ -7,6 +7,7 @@
 
 use crate::commands::Act;
 use crate::environments::Env;
+use crate::tools::Tool;
 
 /// A stage of a project, always in this order and always spelled the same way (S2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,6 +82,8 @@ impl Stage {
 pub struct Facts {
     /// The project says what it is for (the Quest's goal, or an example's one line).
     pub intent: bool,
+    /// The design has an outline: a finished sketch to make solid.
+    pub outline: bool,
     /// The design has a body: something to stand on the stage.
     pub body: bool,
     /// Every part has its material (Stock & Cut, P3).
@@ -122,12 +125,19 @@ pub struct Step {
     pub comes_in: Option<&'static str>,
 }
 
+/// The step that runs the outline tool, in the tool's own words.
+pub const OUTLINE_VERB: &str = "Draw the outline";
+/// The step that runs the make-it-solid tool.
+pub const SOLID_VERB: &str = "Make it solid";
+
 /// Whether a stage is done, from the facts alone. Space is inferred, never asked (S10.6): a
-/// design's size puts it on the bench or the floor, so it is settled once there is a body.
+/// design's size puts it on the bench or the floor, so it is settled as soon as there is an
+/// outline to measure.
 pub fn done(stage: Stage, f: &Facts) -> bool {
     match stage {
         Stage::Intent => f.intent,
-        Stage::Space | Stage::Sketch | Stage::Model => f.body,
+        Stage::Space | Stage::Sketch => f.outline || f.body,
+        Stage::Model => f.body,
         Stage::Material => f.material,
         Stage::Plan => f.plan,
         Stage::Build => f.built,
@@ -163,14 +173,25 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             Some("P2"),
         ));
     }
-    if !f.body {
+    // The first two steps *are* the tools (S10.5): the button opens the real one.
+    if !f.body && !f.outline {
         return Some(step(
             Stage::Sketch,
-            "Draw the outline",
+            OUTLINE_VERB,
             of("the part"),
             "so there is a shape to make solid.",
+            Some(Act::OpenTool(Tool::Outline)),
             None,
-            Some("P1"),
+        ));
+    }
+    if !f.body {
+        return Some(step(
+            Stage::Model,
+            SOLID_VERB,
+            of("the part"),
+            "so the outline becomes a part you can measure, cut and build.",
+            Some(Act::OpenTool(Tool::Solid)),
+            None,
         ));
     }
     if !f.material {
@@ -189,7 +210,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Lay out the cuts",
             String::from("on your boards"),
             "so you know what to buy and how little is left over.",
-            Some(Act::Tab(Env::Plan)),
+            None,
             Some("P3"),
         ));
     }
@@ -199,7 +220,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Follow the build steps",
             of("the project"),
             "so each part goes on in an order that works.",
-            Some(Act::Tab(Env::Build)),
+            None,
             Some("P4"),
         ));
     }
@@ -209,7 +230,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Write down what happened",
             of("the project"),
             "so the next one starts from what you learned.",
-            Some(Act::Tab(Env::Share)),
+            None,
             Some("P5"),
         ));
     }
@@ -268,7 +289,15 @@ mod tests {
     /// The worked examples: facts in, the one next action out.
     #[test]
     fn the_next_step_is_the_first_rule_that_matches() {
-        let rows: [(Facts, Option<Stage>, &str); 7] = [
+        let outlined = |material| Facts {
+            intent: true,
+            outline: true,
+            material,
+            ..Facts::default()
+        };
+        let rows: [(Facts, Option<Stage>, &str); 9] = [
+            (outlined(false), Some(Stage::Model), "Make it solid"),
+            (outlined(true), Some(Stage::Model), "Make it solid"),
             (
                 facts(false, false, false),
                 Some(Stage::Intent),
@@ -302,6 +331,7 @@ mod tests {
             (
                 Facts {
                     intent: true,
+                    outline: true,
                     body: true,
                     material: true,
                     plan: true,
@@ -335,12 +365,36 @@ mod tests {
     fn a_step_without_its_command_says_when_it_comes() {
         for f in [
             facts(false, false, false),
-            facts(true, false, false),
             facts(true, true, false),
+            facts(true, true, true),
         ] {
             let s = next_step("x", &f).unwrap();
             assert!(s.act.is_none() && s.comes_in.is_some(), "{f:?}");
         }
+    }
+
+    /// The journey runs the tools (S10.5): the first two steps open them, and say no "comes in".
+    #[test]
+    fn the_outline_and_solid_steps_open_their_tools() {
+        let s = next_step("x", &facts(true, false, false)).unwrap();
+        assert_eq!(s.act, Some(Act::OpenTool(Tool::Outline)));
+        assert!(s.comes_in.is_none());
+        let outlined = Facts {
+            intent: true,
+            outline: true,
+            ..Facts::default()
+        };
+        let s = next_step("x", &outlined).unwrap();
+        assert_eq!(s.act, Some(Act::OpenTool(Tool::Solid)));
+        assert_eq!(s.verb, SOLID_VERB);
+        let st = states("x", &outlined);
+        assert_eq!(
+            st[1],
+            (Stage::Space, State::Done),
+            "the outline puts it on the bench"
+        );
+        assert_eq!(st[2], (Stage::Sketch, State::Done));
+        assert_eq!(st[3], (Stage::Model, State::Now));
     }
 
     #[test]
@@ -366,6 +420,7 @@ mod tests {
     fn a_finished_project_has_no_now() {
         let all = Facts {
             intent: true,
+            outline: true,
             body: true,
             material: true,
             plan: true,

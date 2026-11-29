@@ -25,6 +25,7 @@ pub mod scale_figure;
 pub mod shell;
 pub mod stage;
 pub mod theme;
+pub mod tools;
 pub mod workshop_screen;
 
 use std::time::{Duration, Instant};
@@ -90,6 +91,13 @@ pub struct Launch {
     pub typed: bool,
     /// Start in Direct mode, whatever was saved (`--direct`, for screenshots and reviews).
     pub direct: bool,
+    /// Open an empty design, as a new project's first moment (`--blank`).
+    pub blank: bool,
+    /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
+    /// 2: the outline made solid) (`--journey N`).
+    pub journey: usize,
+    /// With `blank`: open this tool's task panel (`--tool outline|solid`).
+    pub tool: Option<tools::Tool>,
 }
 
 /// What `--spin` measured: the time of each frame (egui's input time), once the view has settled.
@@ -188,6 +196,8 @@ pub struct MakerApp {
     guided: bool,
     /// Whether the step strip is open, or folded to one line (S10.10).
     steps_shown: bool,
+    /// The open task panel, if any (doc 19 S2.4).
+    task: Option<tools::TaskPanel>,
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -256,6 +266,7 @@ impl MakerApp {
             units,
             guided,
             steps_shown,
+            task: None,
             search: shell::Search::default(),
             examples,
             commands,
@@ -327,6 +338,26 @@ impl MakerApp {
         }
         if let Some(text) = app.launch.search.clone() {
             app.search.open_with(&text);
+        }
+        if app.launch.blank {
+            app.open_blank();
+            let system = app.units_now().system();
+            let (w, d, h) = tools::defaults(system);
+            if let Some(design) = app.design.as_mut() {
+                let mut steps = Vec::new();
+                if app.launch.journey >= 1 {
+                    steps.push(design.draw_outline(w, d));
+                }
+                if app.launch.journey >= 2 {
+                    steps.push(design.make_solid(h));
+                }
+                for e in steps.into_iter().filter_map(Result::err) {
+                    eprintln!("makercad: --journey: {e}");
+                }
+            }
+            if let Some(tool) = app.launch.tool {
+                app.task = Some(tools::TaskPanel::new(tool, system));
+            }
         }
         app
     }
@@ -520,6 +551,20 @@ impl MakerApp {
             Act::GoToStage(stage) => {
                 if let Some(env) = stage.place() {
                     self.run(Act::Tab(env), now);
+                }
+            }
+            Act::OpenTool(tool) => {
+                if self.design.is_some() {
+                    let system = self.units_now().system();
+                    self.task = Some(tools::TaskPanel::new(tool, system));
+                    self.env = Env::Design;
+                    self.screen = Screen::Design;
+                } else {
+                    say(
+                        "The tools work on a design: start a project or open an example first."
+                            .into(),
+                        6.0,
+                    );
                 }
             }
             // An open project measures in its own system (D34): the choice is its. With none
@@ -941,6 +986,7 @@ impl MakerApp {
             .is_some_and(|a| !a.trim().is_empty());
         journey::Facts {
             intent: goal || about,
+            outline: design.is_some_and(design::Design::has_outline),
             body: design.is_some_and(design::Design::has_body),
             ..journey::Facts::default()
         }
@@ -955,6 +1001,17 @@ impl MakerApp {
         let env = self.env;
         let guided = self.guided;
         let steps_shown = self.steps_shown;
+        let tool_open = self.task.is_some();
+        // Read before anything is drawn: Enter in a box keeps that box; Enter outside one runs
+        // the open task panel (S10.4). Escape closes the panel.
+        let ctx = ui.ctx().clone();
+        let typing = ctx.egui_wants_keyboard_input();
+        let (enter, escape) =
+            ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+        let enter = enter && !typing && !self.search.open;
+        if escape && tool_open && !self.search.open {
+            self.task = None;
+        }
         let facts = self.facts();
         let name = self
             .design
@@ -1010,7 +1067,13 @@ impl MakerApp {
                             .inner_margin(Margin::symmetric(16, 4)),
                     )
                     .show(ui, |ui| {
-                        acts.extend(shell::step_strip(ui, &mut kit, step.as_ref(), steps_shown))
+                        acts.extend(shell::step_strip(
+                            ui,
+                            &mut kit,
+                            step.as_ref(),
+                            steps_shown,
+                            tool_open,
+                        ))
                     });
                 let rail = shell::RailModel {
                     states,
@@ -1045,6 +1108,7 @@ impl MakerApp {
             }
         }
         let render_state = self.render_state.clone();
+        let mut outcome = None;
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
@@ -1052,6 +1116,9 @@ impl MakerApp {
                     let rect = ui.max_rect();
                     if let Some(design) = self.design.as_mut() {
                         design.show(ui, render_state.as_ref(), &p);
+                    }
+                    if let Some(task) = self.task.as_mut() {
+                        outcome = tools::show_over(&ctx, rect, task, &p, enter);
                     }
                     let mut kit = shell::Kit::new(self.look, &mut self.icons);
                     acts.extend(shell::view_bar(ui, &mut kit, rect));
@@ -1077,8 +1144,53 @@ impl MakerApp {
                     });
                 }
             });
+        if let Some(outcome) = outcome {
+            self.finish_tool(outcome);
+        }
         for act in acts {
             self.run(act, now);
+        }
+    }
+
+    /// Carries out what a task panel asked for. Done, the panel closes and the strip moves on
+    /// without a word (S5.6); refused, the panel stays open and says why (S7.5).
+    fn finish_tool(&mut self, outcome: tools::Outcome) {
+        let Some(design) = self.design.as_mut() else {
+            self.task = None;
+            return;
+        };
+        let result = match outcome {
+            tools::Outcome::Cancel => Ok(()),
+            tools::Outcome::Outline { width_mm, depth_mm } => {
+                design.draw_outline(width_mm, depth_mm)
+            }
+            tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
+        };
+        match result {
+            Ok(()) => self.task = None,
+            Err(e) => {
+                if let Some(task) = self.task.as_mut() {
+                    task.refused = Some(format!(
+                        "SolidCraft's kernel refused it ({e}). Nothing was changed; check the \
+                         sizes, or undo the last step and try again."
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Opens an empty design, as a new project's first moment: for `--blank` (screenshots and
+    /// reviews of the journey's first steps).
+    fn open_blank(&mut self) {
+        match design::Design::from_script("Spice rack", &serde_json::json!({ "commands": [] })) {
+            Ok(mut design) => {
+                design.about = Some("A small spice rack for the kitchen wall".into());
+                self.design = Some(design);
+                self.project = None;
+                self.screen = Screen::Design;
+                self.env = Env::Design;
+            }
+            Err(e) => eprintln!("makercad: the empty design did not start: {e}"),
         }
     }
 
