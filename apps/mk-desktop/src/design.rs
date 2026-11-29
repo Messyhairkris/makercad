@@ -91,6 +91,8 @@ pub struct Design {
     /// When the camera last moved: the view is drawn plainly until it has been still for
     /// [`STILL_AFTER`], then once supersampled ([`still_ssaa`]).
     last_move: Option<Instant>,
+    /// The design has a body (kept up to date each time the scene is built), for the step strip.
+    body: bool,
 }
 
 /// How long the view must stay still before it is drawn with smooth edges.
@@ -149,9 +151,11 @@ impl Design {
                 None
             }
         };
+        let body = design_box(&session).is_some();
         let mut design = Self {
             name: name.into(),
             about: None,
+            body,
             session,
             camera,
             drawing: Drawing::Undecided,
@@ -279,6 +283,11 @@ impl Design {
             .as_ref()
             .filter(|_| self.show_sancho)
             .map(|s| s.height_mm)
+    }
+
+    /// Whether the design has a body: something to stand on the stage (doc 19 S5.3's facts).
+    pub fn has_body(&self) -> bool {
+        self.body
     }
 
     /// Is Sancho standing beside the design?
@@ -425,7 +434,7 @@ impl Design {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 error,
-                egui::FontId::proportional(15.0),
+                egui::FontId::proportional(13.0),
                 palette.ink,
             );
         }
@@ -434,6 +443,7 @@ impl Design {
     /// The design, its stage and Sancho as one scene, and the box around all of it.
     fn build_scene(&mut self) -> Result<(Scene, Bounds, bool), String> {
         let design = design_box(&self.session);
+        self.body = design.is_some();
         let half = self
             .sancho
             .as_ref()

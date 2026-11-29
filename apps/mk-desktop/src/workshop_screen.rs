@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use crate::quest_screen::{
     accent_button, add_box, card, column, describe_item, muted, plain_button, scope_word,
 };
-use crate::theme::{Palette, ACCENT, SANCHO_INK, STAGE_DONE};
+use crate::theme::{Palette, ACCENT, SANCHO_INK};
 
 /// The walkthrough's steps.
 pub const STEPS: [&str; 3] = ["Your tools", "Your materials", "All set"];
@@ -155,7 +155,7 @@ pub fn when_window(
                 for day in Day::ALL {
                     let on = editor.covers(day);
                     let button =
-                        egui::Button::new(RichText::new(day.short()).size(14.0).color(if on {
+                        egui::Button::new(RichText::new(day.short()).size(13.0).color(if on {
                             SANCHO_INK
                         } else {
                             p.ink
@@ -180,7 +180,7 @@ pub fn when_window(
             ui.add_space(6.0);
             ui.label(
                 RichText::new(format!("Available: {}", editor.result().words()))
-                    .size(15.0)
+                    .size(13.0)
                     .strong()
                     .color(p.ink),
             );
@@ -754,7 +754,7 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
     let mut action = None;
     ui.label(
         RichText::new("The project is finished. Anything left over?")
-            .size(18.0)
+            .size(16.0)
             .strong()
             .color(p.ink),
     );
@@ -769,7 +769,7 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
         if !left.tools.is_empty() {
             ui.label(
                 RichText::new("Tools you got for this project")
-                    .size(15.0)
+                    .size(13.0)
                     .strong()
                     .color(p.ink),
             );
@@ -778,7 +778,7 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
                     ui.checkbox(&mut tool.keep, "");
                     ui.vertical(|ui| {
                         ui.set_width(300.0);
-                        ui.label(RichText::new(&tool.name).size(15.0).strong().color(p.ink));
+                        ui.label(RichText::new(&tool.name).size(13.0).strong().color(p.ink));
                         if !tool.when.is_plain() {
                             ui.label(
                                 RichText::new(format!("available: {}", tool.when.words()))
@@ -804,7 +804,7 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
         if !left.materials.is_empty() {
             ui.label(
                 RichText::new("Materials with some left")
-                    .size(15.0)
+                    .size(13.0)
                     .strong()
                     .color(p.ink),
             );
@@ -817,7 +817,7 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
                     ui.set_width(420.0);
                     ui.label(
                         RichText::new(describe_item(&quick_add(&item.said)))
-                            .size(15.0)
+                            .size(13.0)
                             .strong()
                             .color(p.ink),
                     );
@@ -864,12 +864,13 @@ pub fn show(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) -> Option<Worksho
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("My workshop")
-                        .size(24.0)
+                        .size(22.0)
                         .strong()
                         .color(p.ink),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(accent_button("Done")).clicked() {
+                    // Plain: the step's own button is the one accented next action (doc 19 S3.4).
+                    if ui.add(plain_button(p, "Done")).clicked() {
                         action = Some(WorkshopAction::Close);
                     }
                 });
@@ -896,7 +897,7 @@ pub fn show(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) -> Option<Worksho
                                 1 => materials_step(ui, edit, p),
                                 _ => {
                                     ui.label(
-                                        RichText::new("All set").size(24.0).strong().color(p.ink),
+                                        RichText::new("All set").size(22.0).strong().color(p.ink),
                                     );
                                     ui.add_space(6.0);
                                     ui.label(RichText::new(edit.summary()).size(16.0).color(p.ink));
@@ -941,10 +942,9 @@ fn rail(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
     let mut go = None;
     for (i, name) in STEPS.iter().enumerate() {
         let here = i == edit.step;
-        let fill = if here {
-            ACCENT
-        } else if i < edit.step {
-            STAGE_DONE
+        // Where you are is a ring of ink; the accent is the step's one next action (S3.4).
+        let fill = if here || i < edit.step {
+            p.chip
         } else {
             p.panel
         };
@@ -954,21 +954,25 @@ fn rail(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
                 dot.center(),
                 13.0,
                 fill,
-                Stroke::new(2.0, if here { SANCHO_INK } else { p.line }),
+                if here {
+                    Stroke::new(3.0, p.ink)
+                } else {
+                    Stroke::new(1.0, p.line)
+                },
             );
             ui.painter().text(
                 dot.center(),
                 egui::Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                egui::FontId::proportional(14.0),
+                egui::FontId::proportional(13.0),
                 if here || i < edit.step {
-                    SANCHO_INK
+                    p.ink
                 } else {
                     p.muted
                 },
             );
             let text = RichText::new(*name)
-                .size(15.0)
+                .size(13.0)
                 .color(if here { p.ink } else { p.muted });
             ui.add(egui::Label::new(if here { text.strong() } else { text }).selectable(false));
         });
@@ -1007,7 +1011,7 @@ fn nav(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
 fn tools_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
     ui.label(
         RichText::new("What tools do you have?")
-            .size(24.0)
+            .size(22.0)
             .strong()
             .color(p.ink),
     );
@@ -1046,7 +1050,7 @@ fn tools_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
         ui.horizontal(|ui| {
             ui.add_sized(
                 vec2(210.0, 24.0),
-                egui::Label::new(RichText::new(tool_name(tool)).size(15.0).color(p.ink)),
+                egui::Label::new(RichText::new(tool_name(tool)).size(13.0).color(p.ink)),
             );
             let mut access = tool.access;
             egui::ComboBox::from_id_salt(("access", tool.id))
@@ -1063,7 +1067,7 @@ fn tools_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
             // when there is.
             let words = tool.when.words();
             let plain = tool.when.is_plain();
-            let button = egui::Button::new(RichText::new(&words).size(14.0).color(if plain {
+            let button = egui::Button::new(RichText::new(&words).size(13.0).color(if plain {
                 p.muted
             } else {
                 p.ink
@@ -1106,7 +1110,7 @@ fn tools_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
 fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
     ui.label(
         RichText::new("What materials do you have?")
-            .size(24.0)
+            .size(22.0)
             .strong()
             .color(p.ink),
     );
@@ -1133,7 +1137,7 @@ fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
                 ui.set_width(430.0);
                 ui.label(
                     RichText::new(describe_item(&m.item))
-                        .size(15.0)
+                        .size(13.0)
                         .strong()
                         .color(p.ink),
                 );
@@ -1152,7 +1156,7 @@ fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
             }
             ui.label(
                 RichText::new(m.item.qty.to_string())
-                    .size(14.0)
+                    .size(13.0)
                     .color(p.ink),
             );
             if ui.small_button("+").on_hover_text("One more").clicked() {

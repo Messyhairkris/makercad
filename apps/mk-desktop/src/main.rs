@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
+//!          [--direct] [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
 //!
@@ -20,7 +20,8 @@
 //! N (1 to 3); `--finish` opens a sample project's end-of-project offer of leftover materials and
 //! tools; `--when` (with `--workshop` or `--quest`) also opens the "when can you use it?" form on a
 //! tool; `--typed` (with `--quest`) types a size in feet and inches on the sizes step, to show it
-//! being turned into the project's measuring system; `--search` opens command
+//! being turned into the project's measuring system; `--direct` starts in Direct mode (no Project
+//! rail or step strip, doc 19 S4) whatever was saved; `--search` opens command
 //! search with TEXT typed; `--msaa` sets the view's anti-aliasing samples per pixel (by default 1
 //! while the view moves, and a still view is drawn once supersampled); `--windowed` does not
 //! maximize. `--screenshot` draws the window,
@@ -50,6 +51,7 @@ struct Args {
     finish: bool,
     when: bool,
     typed: bool,
+    direct: bool,
     search: Option<String>,
     msaa: Option<u32>,
     windowed: bool,
@@ -77,6 +79,7 @@ fn parse_args() -> Result<Args, String> {
         finish: false,
         when: false,
         typed: false,
+        direct: false,
         search: None,
         msaa: None,
         windowed: false,
@@ -127,6 +130,7 @@ fn parse_args() -> Result<Args, String> {
             "--finish" => a.finish = true,
             "--when" => a.when = true,
             "--typed" => a.typed = true,
+            "--direct" => a.direct = true,
             "--search" => a.search = Some(value()?),
             "--msaa" => {
                 let v = value()?;
@@ -238,6 +242,7 @@ fn main() {
         finish: args.finish,
         when: args.when,
         typed: args.typed,
+        direct: args.direct,
     };
     let result = eframe::run_native(
         "MakerCAD",

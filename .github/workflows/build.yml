@@ -51,6 +51,9 @@ jobs:
       - name: Brand-free (AGENTS.md rule 3)
         shell: pwsh
         run: ./tools/brand_free.ps1
+      - name: Style (doc 19's ladders and colour roles)
+        shell: pwsh
+        run: python tools/style_lint.py
       - name: Layers (doc 03 section 3.10)
         shell: pwsh
         # pwsh steps report only the last command's exit code: stop at the first failure.

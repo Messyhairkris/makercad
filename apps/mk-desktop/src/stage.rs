@@ -28,11 +28,14 @@ const LEG_MM: f64 = 60.0;
 /// The gap between the bench (or the design) and Sancho (mm).
 const GAP_MM: f64 = 250.0;
 
-const BENCH_WOOD: Rgb = Rgb(214, 178, 132);
-const LEG_WOOD: Rgb = Rgb(176, 136, 96);
-const MAT_GREEN: Rgb = Rgb(118, 164, 136);
-const MAT_LINE: Rgb = Rgb(236, 244, 238);
-const FLOOR: Rgb = Rgb(228, 222, 210);
+// The `material` role (doc 19 S3.3): muted timber for the bench. The mat is graph paper, the
+// cheapest way to say "this is a drawing" (S3.12): pale paper with faint blue-grey lines every
+// 10 mm and bolder ones every 50 mm. The floor is the stage's own blue-green, a shade deeper.
+const BENCH_WOOD: Rgb = Rgb(205, 178, 142);
+const LEG_WOOD: Rgb = Rgb(168, 140, 108);
+const MAT_PAPER: Rgb = Rgb(238, 242, 240);
+const MAT_LINE: Rgb = Rgb(128, 156, 168);
+const FLOOR: Rgb = Rgb(206, 215, 213);
 
 /// Where everything stands for one design.
 #[derive(Clone, Debug, PartialEq)]
@@ -142,7 +145,7 @@ impl Stage {
             solid(floor, FLOOR),
             solid(legs, LEG_WOOD),
             solid(wood, BENCH_WOOD),
-            solid(mat, MAT_GREEN),
+            solid(mat, MAT_PAPER),
         ]
     }
 
@@ -162,7 +165,7 @@ impl Stage {
         let line = |a: Vec3, b: Vec3, major: bool| SceneLine {
             points: vec![a, b],
             color: MAT_LINE,
-            alpha: if major { 0.85 } else { 0.4 },
+            alpha: if major { 0.75 } else { 0.35 },
             width: if major { 1.5 } else { 1.0 },
             on_top: false,
         };

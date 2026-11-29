@@ -1,7 +1,8 @@
 //! MakerCAD's desktop shell: our own egui shell (decision D23) around SolidCraft's kernel and
 //! viewport. The opening screen, and the Design workspace (SolidCraft's engine inside our shell,
-//! P1) with its project bar, environment tabs, toolbox, status bar and command search
-//! (`shell.rs`); the Quest, the project file and the cut list follow.
+//! P1) with its application bar, environment tabs, Project rail, step strip, view bar, title
+//! block, status bar and command search (`shell.rs`, doc 19); the Quest, the project file and the
+//! cut list follow.
 //!
 //! Every button, menu, search result and shortcut becomes an [`Act`], carried out in one place
 //! ([`MakerApp::run`]).
@@ -14,6 +15,7 @@ pub mod graphics;
 pub mod home;
 mod icon_data;
 pub mod icons;
+pub mod journey;
 pub mod probe;
 pub mod project_file;
 pub mod quantity;
@@ -38,6 +40,10 @@ use theme::Look;
 const LOOK_KEY: &str = "look";
 /// The settings key the units are stored under. Never change it (C3).
 const UNITS_KEY: &str = "units";
+/// The settings key Guided or Direct is stored under ("guided" or "direct"; doc 19 S4.2).
+const MODE_KEY: &str = "mode";
+/// The settings key for a folded step strip ("hidden"; S10.10).
+const STEPS_KEY: &str = "steps";
 
 /// How the shell was started.
 #[derive(Clone, Debug)]
@@ -82,6 +88,8 @@ pub struct Launch {
     /// With `--quest`: a size typed in feet and inches on the sizes step, not yet confirmed
     /// (`--typed`, for screenshots and reviews).
     pub typed: bool,
+    /// Start in Direct mode, whatever was saved (`--direct`, for screenshots and reviews).
+    pub direct: bool,
 }
 
 /// What `--spin` measured: the time of each frame (egui's input time), once the view has settled.
@@ -175,6 +183,11 @@ pub struct MakerApp {
     env: Env,
     /// Lengths in millimetres or inches.
     units: Units,
+    /// Guided (the Project rail and the step strip) or Direct (doc 19 S4). Guided is the default;
+    /// Direct is chosen, and remembered.
+    guided: bool,
+    /// Whether the step strip is open, or folded to one line (S10.10).
+    steps_shown: bool,
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -204,6 +217,9 @@ impl MakerApp {
             .and_then(|s| s.get_string(UNITS_KEY))
             .and_then(|k| Units::from_key(&k))
             .unwrap_or(Units::Mm);
+        let saved = |key: &str| cc.storage.and_then(|s| s.get_string(key));
+        let guided = !launch.direct && saved(MODE_KEY).as_deref() != Some("direct");
+        let steps_shown = saved(STEPS_KEY).as_deref() != Some("hidden");
         let examples = design::examples();
         let commands = commands::all(&examples);
         let mut app = Self {
@@ -238,6 +254,8 @@ impl MakerApp {
             spin: Spin::default(),
             env: Env::Design,
             units,
+            guided,
+            steps_shown,
             search: shell::Search::default(),
             examples,
             commands,
@@ -493,6 +511,17 @@ impl MakerApp {
                 }
             }
             Act::SetLook(look) => self.look = look,
+            // The switch never asks, never warns and loses nothing (doc 19 S4.6).
+            Act::SetGuided(guided) => self.guided = guided,
+            Act::ShowSteps(shown) => {
+                self.steps_shown = shown;
+                self.guided = true;
+            }
+            Act::GoToStage(stage) => {
+                if let Some(env) = stage.place() {
+                    self.run(Act::Tab(env), now);
+                }
+            }
             // An open project measures in its own system (D34): the choice is its. With none
             // open it is the default new projects start from.
             Act::SetUnits(units) => match self.project.as_mut() {
@@ -888,7 +917,7 @@ impl MakerApp {
             .resizable(false)
             .anchor(Align2::RIGHT_TOP, vec2(-32.0, 80.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new("Design with what you have.").size(18.0).strong());
+                ui.label(RichText::new("Design with what you have.").size(16.0).strong());
                 ui.label("A project tool with a CAD core, for people who design and build the thing themselves.");
                 ui.add_space(8.0);
                 ui.label(format!("Graphics adapter: {adapter}"));
@@ -900,12 +929,42 @@ impl MakerApp {
 }
 
 impl MakerApp {
-    /// The Design workspace (doc 11 §11.4): the project bar and environment tabs along the top,
-    /// the toolbox down the left, and SolidCraft's model view filling the rest. A tab whose
-    /// environment comes later shows what it will do instead of the view.
+    /// What the open project knows, for the Project rail and the step strip (doc 19 S5.3).
+    fn facts(&self) -> journey::Facts {
+        let design = self.design.as_ref();
+        let goal = self
+            .project
+            .as_ref()
+            .is_some_and(|p| !p.intent.goal.trim().is_empty());
+        let about = design
+            .and_then(|d| d.about.as_deref())
+            .is_some_and(|a| !a.trim().is_empty());
+        journey::Facts {
+            intent: goal || about,
+            body: design.is_some_and(design::Design::has_body),
+            ..journey::Facts::default()
+        }
+    }
+
+    /// The Design workspace (doc 11 §11.4, doc 19 S2): the application bar and the environment
+    /// tabs along the top; in Guided mode the Project rail down the left and the step strip along
+    /// the bottom (S4.4); SolidCraft's model view filling the rest, with the view bar and the
+    /// title block on it. A tab whose environment comes later shows what it will do instead.
     fn design_screen(&mut self, ui: &mut egui::Ui, now: f64) {
         let p = self.look.palette();
         let env = self.env;
+        let guided = self.guided;
+        let steps_shown = self.steps_shown;
+        let facts = self.facts();
+        let name = self
+            .design
+            .as_ref()
+            .map_or_else(String::new, |d| d.name.clone());
+        let about = self.design.as_ref().and_then(|d| d.about.clone());
+        let step = journey::next_step(&name, &facts);
+        let states = journey::states(&name, &facts);
+        let units = self.units_now().key().to_string();
+        let date = shell::today();
         let mut acts: Vec<Act> = Vec::new();
         {
             let design = self.design.as_ref();
@@ -916,6 +975,7 @@ impl MakerApp {
                 redo: design.and_then(|d| d.redo_label()),
                 sancho: design.and_then(|d| d.sancho_label().map(|l| (d.sancho_shown(), l))),
                 examples: &self.examples,
+                guided,
             };
             let mut kit = shell::Kit::new(self.look, &mut self.icons);
             let bar = |fill| {
@@ -934,12 +994,42 @@ impl MakerApp {
                 .exact_size(shell::TABS_H)
                 .frame(bar(p.bg2))
                 .show(ui, |ui| acts.extend(shell::env_tabs(ui, &mut kit, env)));
-            if env == Env::Design {
-                egui::Panel::left("toolbox")
-                    .exact_size(shell::TOOL_W)
+            // Guided adds exactly three things (S4.4): the rail, the strip and its why line.
+            // Direct removes exactly those, and moves nothing else (S4.5, S2.5).
+            if guided {
+                egui::Panel::bottom("step-strip")
+                    .exact_size(if steps_shown {
+                        shell::STRIP_H
+                    } else {
+                        shell::STRIP_FOLDED_H
+                    })
+                    .frame(
+                        Frame::new()
+                            .fill(p.bg2)
+                            .stroke(Stroke::new(1.0, p.line))
+                            .inner_margin(Margin::symmetric(16, 4)),
+                    )
+                    .show(ui, |ui| {
+                        acts.extend(shell::step_strip(ui, &mut kit, step.as_ref(), steps_shown))
+                    });
+                let rail = shell::RailModel {
+                    states,
+                    intent: about.as_deref(),
+                };
+                egui::Panel::left("project-rail")
+                    .exact_size(shell::RAIL_W)
                     .resizable(false)
-                    .frame(Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.line)))
-                    .show(ui, |ui| acts.extend(shell::toolbox(ui, &mut kit)));
+                    .frame(
+                        Frame::new()
+                            .fill(p.bg2)
+                            .stroke(Stroke::new(1.0, p.line))
+                            .inner_margin(Margin::symmetric(10, 0)),
+                    )
+                    .show(ui, |ui| {
+                        acts.extend(shell::project_rail(ui, &mut kit, &rail))
+                    });
+            }
+            if env == Env::Design {
                 if let Some(findings) = self.findings.as_mut() {
                     egui::Panel::right("findings")
                         .exact_size(findings_panel::WIDTH)
@@ -963,11 +1053,20 @@ impl MakerApp {
                     if let Some(design) = self.design.as_mut() {
                         design.show(ui, render_state.as_ref(), &p);
                     }
+                    let mut kit = shell::Kit::new(self.look, &mut self.icons);
+                    acts.extend(shell::view_bar(ui, &mut kit, rect));
+                    let title = shell::TitleModel {
+                        name: &name,
+                        about: about.as_deref(),
+                        units: &units,
+                        date: &date,
+                    };
+                    shell::title_block(ui, &kit, rect, &title);
                     ui.painter().text(
                         rect.left_bottom() + vec2(12.0, -10.0),
                         Align2::LEFT_BOTTOM,
                         "drag: turn \u{b7} right-drag: move \u{b7} scroll: zoom \u{b7} double-click: fit",
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(11.0),
                         p.muted,
                     );
                 } else {
@@ -995,10 +1094,10 @@ impl MakerApp {
                     .show(ctx, |ui| {
                         Frame::new()
                             .fill(theme::SANCHO_INK)
-                            .corner_radius(CornerRadius::same(14))
+                            .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(18, 12))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(text).size(15.0).color(theme::PAPER));
+                                ui.label(RichText::new(text).size(13.0).color(theme::PAPER));
                             });
                     });
             }
@@ -1195,6 +1294,13 @@ impl eframe::App for MakerApp {
             return;
         }
         storage.set_string(UNITS_KEY, self.units.key().to_string());
+        // A `--direct` start the person did not change leaves their saved mode alone.
+        if !(self.launch.direct && !self.guided) {
+            let mode = if self.guided { "guided" } else { "direct" };
+            storage.set_string(MODE_KEY, mode.to_string());
+        }
+        let steps = if self.steps_shown { "shown" } else { "hidden" };
+        storage.set_string(STEPS_KEY, steps.to_string());
         if self.launch.look != Some(self.look) {
             storage.set_string(LOOK_KEY, self.look.key().to_string());
         }

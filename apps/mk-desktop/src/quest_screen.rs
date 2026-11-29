@@ -914,14 +914,14 @@ pub fn show(ui: &mut Ui, np: &mut NewProject, p: &Palette) -> Option<QuestAction
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("New project")
-                        .size(24.0)
+                        .size(22.0)
                         .strong()
                         .color(p.ink),
                 );
                 if !np.name.trim().is_empty() {
                     ui.label(
                         RichText::new(format!("\u{b7} {}", np.name.trim()))
-                            .size(20.0)
+                            .size(16.0)
                             .color(p.muted),
                     );
                 }
@@ -929,8 +929,10 @@ pub fn show(ui: &mut Ui, np: &mut NewProject, p: &Palette) -> Option<QuestAction
                     if ui.add(plain_button(p, "Cancel")).clicked() {
                         action = Some(QuestAction::Cancel);
                     }
+                    // Plain, not the accent: the step's own "Next" is the one next action on
+                    // this screen (doc 19 S3.4, S10.7).
                     if ui
-                        .add(accent_button("Skip to designing"))
+                        .add(plain_button(p, "Skip to designing"))
                         .on_hover_text("Every question stays on the Intent card for later.")
                         .clicked()
                     {
@@ -988,26 +990,26 @@ pub(crate) fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 pub(crate) fn accent_button(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).size(15.0).strong().color(SANCHO_INK))
+    egui::Button::new(RichText::new(text).size(13.0).strong().color(SANCHO_INK))
         .min_size(vec2(0.0, 40.0))
         .fill(ACCENT)
-        .stroke(Stroke::new(2.0, SANCHO_INK))
-        .corner_radius(CornerRadius::same(12))
+        .stroke(Stroke::new(1.5, SANCHO_INK))
+        .corner_radius(CornerRadius::same(10))
 }
 
 pub(crate) fn plain_button<'a>(p: &Palette, text: &'a str) -> egui::Button<'a> {
-    egui::Button::new(RichText::new(text).size(15.0).strong().color(p.ink))
+    egui::Button::new(RichText::new(text).size(13.0).strong().color(p.ink))
         .min_size(vec2(0.0, 40.0))
         .fill(p.bg2)
-        .stroke(Stroke::new(2.0, p.line))
-        .corner_radius(CornerRadius::same(12))
+        .stroke(Stroke::new(1.5, p.line))
+        .corner_radius(CornerRadius::same(10))
 }
 
 pub(crate) fn card(ui: &mut Ui, p: &Palette, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(p.panel)
-        .stroke(Stroke::new(2.0, p.line))
-        .corner_radius(CornerRadius::same(18))
+        .stroke(Stroke::new(1.5, p.line))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::symmetric(22, 18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1025,26 +1027,26 @@ fn rail(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
             Some(_) => (String::new(), true),
             None => ((i + 1).to_string(), false),
         };
-        let fill = if here {
-            ACCENT
-        } else if done {
-            crate::theme::STAGE_DONE
-        } else {
-            p.panel
-        };
+        // Where you are is a ring of ink, not a colour: the accent belongs to the one next action
+        // (doc 19 S3.4), the "Next" button.
+        let fill = if here || done { p.chip } else { p.panel };
         let row = ui.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::hover());
             ui.painter().circle(
                 dot.center(),
                 13.0,
                 fill,
-                Stroke::new(2.0, if here { SANCHO_INK } else { p.line }),
+                if here {
+                    Stroke::new(3.0, p.ink)
+                } else {
+                    Stroke::new(1.0, p.line)
+                },
             );
-            let ink = if here || done { SANCHO_INK } else { p.muted };
+            let ink = if here || done { p.ink } else { p.muted };
             if done {
                 // The font has no check mark glyph, so it is drawn.
                 let c = dot.center();
-                let stroke = Stroke::new(2.2, ink);
+                let stroke = Stroke::new(1.5, ink);
                 ui.painter()
                     .line_segment([c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0)], stroke);
                 ui.painter()
@@ -1054,13 +1056,13 @@ fn rail(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
                     dot.center(),
                     egui::Align2::CENTER_CENTER,
                     mark,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(13.0),
                     ink,
                 );
             }
             let text =
                 RichText::new(short(&step.id))
-                    .size(15.0)
+                    .size(13.0)
                     .color(if here { p.ink } else { p.muted });
             ui.add(egui::Label::new(if here { text.strong() } else { text }).selectable(false));
         });
@@ -1102,7 +1104,7 @@ fn question(
     card(ui, p, |ui| {
         ui.label(
             RichText::new(step.question)
-                .size(26.0)
+                .size(22.0)
                 .strong()
                 .color(p.ink),
         );
@@ -1124,7 +1126,7 @@ fn question(
                         .hint_text("A dresser for the bedroom alcove, four drawers, that comes apart for moving")
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
-                        .font(egui::FontId::proportional(17.0)),
+                        .font(egui::FontId::proportional(16.0)),
                 );
             }
             StepId::Fit => fit_step(ui, np, p),
@@ -1141,7 +1143,7 @@ fn question(
                         let r = field(ui, &mut np.deadline_text, "2026-12-24");
                         enter_moves_on(ui, &r, np);
                     });
-                    ui.checkbox(&mut np.no_deadline, RichText::new("No deadline").size(15.0));
+                    ui.checkbox(&mut np.no_deadline, RichText::new("No deadline").size(13.0));
                 });
             }
             StepId::Budget => budget_step(ui, np, p),
@@ -1160,7 +1162,7 @@ fn question(
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("\u{2022} {note}"))
-                                .size(15.0)
+                                .size(13.0)
                                 .color(p.ink),
                         );
                         if ui.small_button("\u{d7}").on_hover_text("Remove").clicked() {
@@ -1201,7 +1203,7 @@ fn question(
         }
         if let Some(hint) = &np.hint {
             ui.add_space(6.0);
-            ui.label(RichText::new(hint).size(14.0).color(p.muted).italics());
+            ui.label(RichText::new(hint).size(13.0).color(p.muted).italics());
         }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -1232,7 +1234,7 @@ fn question(
 }
 
 pub(crate) fn muted(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(15.0).color(p.muted)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).wrap());
     ui.add_space(4.0);
 }
 
@@ -1241,7 +1243,7 @@ pub(crate) fn field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Respons
         egui::TextEdit::singleline(text)
             .hint_text(hint)
             .desired_width(360.0)
-            .font(egui::FontId::proportional(17.0)),
+            .font(egui::FontId::proportional(16.0)),
     )
 }
 
@@ -1275,7 +1277,7 @@ fn fit_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new("This project measures in")
-                .size(15.0)
+                .size(13.0)
                 .color(p.ink),
         );
         for s in System::ALL {
@@ -1313,7 +1315,7 @@ fn fit_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
             ui.add_space(6.0);
             let units = np.system();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Its longest size").size(15.0).color(p.ink));
+                ui.label(RichText::new("Its longest size").size(13.0).color(p.ink));
                 let response = field(
                     ui,
                     &mut np.size_text,
@@ -1354,7 +1356,7 @@ fn tools_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
                     "Your workshop has {} tools I know{more}.",
                     np.workshop.tools.len()
                 ))
-                .size(15.0)
+                .size(13.0)
                 .color(p.ink),
             );
             if ui.add(plain_button(p, "Use my workshop")).clicked() {
@@ -1399,12 +1401,12 @@ fn tools_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
             } else {
                 format!("{name} \u{b7} {}", when.words())
             };
-            let chip = egui::Button::new(RichText::new(label).size(14.0).color(p.ink))
+            let chip = egui::Button::new(RichText::new(label).size(13.0).color(p.ink))
                 .fill(if global { p.chip } else { p.panel })
                 .stroke(if global {
                     Stroke::new(1.0, p.line)
                 } else {
-                    Stroke::new(2.0, ACCENT)
+                    Stroke::new(1.5, ACCENT)
                 })
                 .corner_radius(CornerRadius::same(10));
             let hint = match (global, when.is_plain()) {
@@ -1491,7 +1493,7 @@ fn materials_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
                     "Your workshop has {} material lines on hand.",
                     np.workshop.materials.len()
                 ))
-                .size(15.0)
+                .size(13.0)
                 .color(p.ink),
             );
             if ui.add(plain_button(p, "Use my workshop")).clicked() {
@@ -1502,7 +1504,7 @@ fn materials_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
     }
     muted(ui, p, "Type them the way you'd say them.");
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Try:").size(14.0).color(p.muted));
+        ui.label(RichText::new("Try:").size(13.0).color(p.muted));
         for example in [
             "15 pine 2x4s, 3 foot",
             "half sheet 3/4 ply",
@@ -1510,7 +1512,7 @@ fn materials_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
             "an old bookshelf",
         ] {
             if ui
-                .add(egui::Button::new(RichText::new(example).size(14.0).color(p.ink)).fill(p.chip))
+                .add(egui::Button::new(RichText::new(example).size(13.0).color(p.ink)).fill(p.chip))
                 .clicked()
             {
                 np.material_text = example.into();
@@ -1527,7 +1529,7 @@ fn materials_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(describe_item(item))
-                    .size(15.0)
+                    .size(13.0)
                     .strong()
                     .color(p.ink),
             );
@@ -1537,11 +1539,11 @@ fn materials_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
                     .color(p.muted),
             );
             if np.material_is_global(item) {
-                ui.label(RichText::new("your workshop").size(12.0).color(p.muted));
+                ui.label(RichText::new("your workshop").size(11.0).color(p.muted));
             } else {
                 ui.label(
                     RichText::new("only for this project")
-                        .size(12.0)
+                        .size(11.0)
                         .strong()
                         .color(ACCENT),
                 );
@@ -1572,7 +1574,7 @@ fn budget_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
             egui::TextEdit::singleline(&mut np.budget_text)
                 .hint_text("150")
                 .desired_width(110.0)
-                .font(egui::FontId::proportional(17.0)),
+                .font(egui::FontId::proportional(16.0)),
         );
         if r.changed() {
             np.budget = Some(BudgetPick::Cap);
@@ -1580,7 +1582,7 @@ fn budget_step(ui: &mut Ui, np: &mut NewProject, p: &Palette) {
         ui.add(
             egui::TextEdit::singleline(&mut np.currency)
                 .desired_width(54.0)
-                .font(egui::FontId::proportional(17.0)),
+                .font(egui::FontId::proportional(16.0)),
         );
     });
     if ui
@@ -1608,7 +1610,7 @@ fn set_up(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p: &Pal
     card(ui, p, |ui| {
         ui.label(
             RichText::new("What your answers set up")
-                .size(18.0)
+                .size(16.0)
                 .strong()
                 .color(p.ink),
         );
@@ -1631,10 +1633,10 @@ fn set_up_body(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p:
             } else {
                 env_name(&env.key).to_string()
             };
-            ui.label(RichText::new(name).size(15.0).strong().color(p.ink));
+            ui.label(RichText::new(name).size(13.0).strong().color(p.ink));
             ui.label(
                 RichText::new(format!("\u{b7} {}", env.why))
-                    .size(14.0)
+                    .size(13.0)
                     .color(p.muted),
             );
         });
@@ -1644,19 +1646,19 @@ fn set_up_body(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p:
         Some((scale, why)) => {
             ui.label(
                 RichText::new(format!("{}, {why}.", scale.name()))
-                    .size(15.0)
+                    .size(13.0)
                     .strong()
                     .color(p.ink),
             );
             ui.add(
-                egui::Label::new(RichText::new(scale.describe()).size(14.0).color(p.muted)).wrap(),
+                egui::Label::new(RichText::new(scale.describe()).size(13.0).color(p.muted)).wrap(),
             );
         }
         None => {
             ui.add(
                 egui::Label::new(
                     RichText::new("Not known yet: the stage follows the first part's size.")
-                        .size(14.0)
+                        .size(13.0)
                         .color(p.muted),
                 )
                 .wrap(),
@@ -1676,7 +1678,7 @@ fn set_up_body(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p:
     ui.add(
         egui::Label::new(
             RichText::new(toolbox.join(" \u{b7} "))
-                .size(14.0)
+                .size(13.0)
                 .color(p.ink),
         )
         .wrap(),
@@ -1691,7 +1693,7 @@ fn set_up_body(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p:
         ui.add(
             egui::Label::new(
                 RichText::new(names.join(" \u{b7} "))
-                    .size(14.0)
+                    .size(13.0)
                     .color(p.ink),
             )
             .wrap(),
@@ -1716,11 +1718,11 @@ fn set_up_body(ui: &mut Ui, np: &NewProject, interpretation: &Interpretation, p:
             Frame::new()
                 .fill(PAPER)
                 .stroke(Stroke::new(1.5, SANCHO_INK))
-                .corner_radius(CornerRadius::same(12))
+                .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.add(
-                        egui::Label::new(RichText::new(line).size(14.0).color(SANCHO_INK)).wrap(),
+                        egui::Label::new(RichText::new(line).size(13.0).color(SANCHO_INK)).wrap(),
                     );
                 });
             ui.add_space(4.0);

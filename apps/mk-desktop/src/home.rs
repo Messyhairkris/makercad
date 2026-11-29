@@ -5,15 +5,15 @@ use egui::{
     Mesh, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind, TextureHandle, Ui,
 };
 
+use crate::journey::Stage;
 use crate::sancho;
-use crate::theme::{
-    Palette, ACCENT, CHIP_DONE, CHIP_WAITING, PAPER, SANCHO_INK, STAGE_DONE, STAGE_NOW,
-};
+use crate::theme::{Palette, ACCENT, PAPER, SANCHO_INK};
 
-/// The five stages every project moves through, in order.
-pub const STAGES: [&str; 5] = ["Define", "Design", "Plan", "Build", "Publish"];
+/// How many stages every project moves through: the Project rail's eight (doc 19 S2.2).
+pub const STAGES: usize = Stage::ALL.len();
 
-/// How a Recent row's chip is coloured.
+/// What a Recent row's chip says about the project. The words carry it; every chip is the same
+/// paper (doc 19 S3.3: no colour outside the five roles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChipKind {
     /// Something is waiting for the maker.
@@ -29,7 +29,7 @@ pub enum ChipKind {
 pub struct Recent {
     /// The project's name.
     pub name: String,
-    /// How many of the five [`STAGES`] are done.
+    /// How many of the eight stages are done.
     pub done: u8,
     /// Whether the next stage is under way.
     pub under_way: bool,
@@ -188,10 +188,10 @@ fn header(ui: &mut Ui, p: &Palette, icons: &HomeIcons, action: &mut Option<HomeA
     ui.horizontal(|ui| {
         let (logo, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
         paint_logo(ui, logo);
-        ui.label(RichText::new("MakerCAD").size(24.0).strong().color(p.ink));
+        ui.label(RichText::new("MakerCAD").size(22.0).strong().color(p.ink));
         ui.label(
             RichText::new("Design with what you have")
-                .size(14.0)
+                .size(13.0)
                 .color(p.muted),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -214,22 +214,22 @@ fn paint_texture(ui: &Ui, texture: &TextureHandle, rect: Rect) {
 /// MakerCAD's mark: a coral tile with a pencil crossing a ruler.
 fn paint_logo(ui: &Ui, rect: Rect) {
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(12), ACCENT);
+    painter.rect_filled(rect, CornerRadius::same(10), ACCENT);
     let c = rect.center();
     let ruler = Rect::from_center_size(c + vec2(0.0, 6.0), vec2(26.0, 8.0));
-    painter.rect_filled(ruler, CornerRadius::same(2), PAPER);
+    painter.rect_filled(ruler, CornerRadius::same(4), PAPER);
     for i in 0..5 {
         let x = ruler.left() + 4.0 + i as f32 * 4.5;
         let h = if i % 2 == 0 { 4.0 } else { 2.5 };
         painter.line_segment(
             [pos2(x, ruler.top()), pos2(x, ruler.top() + h)],
-            Stroke::new(1.2, SANCHO_INK),
+            Stroke::new(1.0, SANCHO_INK),
         );
     }
     let a = c + vec2(-9.0, 4.0);
     let b = c + vec2(8.0, -13.0);
-    painter.line_segment([a, b], Stroke::new(5.0, SANCHO_INK));
-    painter.line_segment([a, a + (b - a) * 0.18], Stroke::new(5.0, PAPER));
+    painter.line_segment([a, b], Stroke::new(3.0, SANCHO_INK));
+    painter.line_segment([a, a + (b - a) * 0.18], Stroke::new(3.0, PAPER));
 }
 
 fn square_button(
@@ -242,15 +242,15 @@ fn square_button(
     let label = if icon.is_some() {
         RichText::new("")
     } else {
-        RichText::new(glyph).size(20.0).strong().color(p.ink)
+        RichText::new(glyph).size(16.0).strong().color(p.ink)
     };
     let response = ui
         .add(
             egui::Button::new(label)
                 .min_size(vec2(44.0, 44.0))
                 .fill(p.panel)
-                .stroke(Stroke::new(2.0, p.line))
-                .corner_radius(CornerRadius::same(14)),
+                .stroke(Stroke::new(1.5, p.line))
+                .corner_radius(CornerRadius::same(10)),
         )
         .on_hover_text(hint);
     if let Some(texture) = icon {
@@ -276,28 +276,43 @@ fn main_column(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) 
             .open
             .as_ref()
             .map_or(Icon::Arrow, |t| Icon::Texture(t.clone()));
-        if big_card(&mut cols[0], &p, new_icon, "Start something new", |ui| {
-            ui.label(
-                RichText::new(
-                    "Tell Sancho what you want to make, what you have to make it with, and \
-                     where it has to fit. Every question can be skipped.",
-                )
-                .size(16.0)
-                .color(p.muted),
-            );
-        })
-        .clicked()
-        {
+        // One primary action on the screen, in the accent (doc 19 S10.7): carrying on with the
+        // project under way when there is one, else starting one. The other card's button is
+        // plain.
+        let carry_on = m.keep_going.is_some();
+        let start = big_card(
+            &mut cols[0],
+            &p,
+            new_icon,
+            "Start something new",
+            ("Start a project", !carry_on),
+            |ui| {
+                ui.label(
+                    RichText::new(
+                        "Say what you want to make, what you have to make it with, and where it \
+                         has to fit. Every question has an answer ready: press Enter to take it.",
+                    )
+                    .size(13.0)
+                    .color(p.muted),
+                );
+            },
+        );
+        if start {
             *action = Some(HomeAction::StartNew);
         }
-        if big_card(&mut cols[1], &p, open_icon, "Keep going", |ui| {
+        let button = if carry_on {
+            ("Open it", true)
+        } else {
+            ("", false)
+        };
+        if big_card(&mut cols[1], &p, open_icon, "Keep going", button, |ui| {
             match m.keep_going {
                 Some((project, note)) => {
                     // One wrapped paragraph in two colours (a row of labels would wrap at the
                     // 44-point touch height, with gaps between the lines).
                     let mut job = egui::text::LayoutJob::default();
                     let format = |color: Color32| egui::TextFormat {
-                        font_id: FontId::proportional(16.0),
+                        font_id: FontId::proportional(13.0),
                         color,
                         ..Default::default()
                     };
@@ -312,14 +327,12 @@ fn main_column(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) 
                             "Nothing under way yet. The project you are building shows up here, \
                          with where you stopped.",
                         )
-                        .size(16.0)
+                        .size(13.0)
                         .color(p.muted),
                     );
                 }
             }
-        })
-        .clicked()
-        {
+        }) {
             *action = Some(HomeAction::KeepGoing);
         }
     });
@@ -336,48 +349,68 @@ enum Icon {
     Texture(TextureHandle),
 }
 
+/// A big card on the opening screen; the whole card is clickable, and so is its button. The
+/// button is `(label, primary)`: the primary one is the screen's one filled accent control
+/// (S10.7); an empty label draws none. True when either was clicked.
 fn big_card(
     ui: &mut Ui,
     p: &Palette,
     icon: Icon,
     title: &str,
+    button: (&str, bool),
     body: impl FnOnce(&mut Ui),
-) -> Response {
-    let frame = card_frame(p, 28, 28);
+) -> bool {
+    let frame = card_frame(p, 20);
+    let mut pressed = false;
     let shown = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(150.0);
         let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
         paint_icon(ui, r, icon, p);
         ui.add_space(6.0);
-        ui.label(RichText::new(title).size(26.0).strong().color(p.ink));
+        ui.label(RichText::new(title).size(22.0).strong().color(p.ink));
         body(ui);
+        let (label, primary) = button;
+        if !label.is_empty() {
+            ui.add_space(10.0);
+            let text = RichText::new(label).size(13.0).strong();
+            let b = if primary {
+                egui::Button::new(text.color(SANCHO_INK))
+                    .fill(ACCENT)
+                    .stroke(Stroke::NONE)
+            } else {
+                egui::Button::new(text.color(p.ink))
+            };
+            pressed = ui
+                .add(
+                    b.corner_radius(CornerRadius::same(10))
+                        .min_size(vec2(140.0, 34.0)),
+                )
+                .clicked();
+        }
     });
-    clickable(ui, shown.response, 28)
+    clickable(ui, p, shown.response, 16).clicked() || pressed
 }
 
-fn card_frame(p: &Palette, radius: u8, margin: i8) -> Frame {
+/// The one card shape (doc 19 S3.7, register P6): 16 px corners, a 1 px edge, the one shadow.
+fn card_frame(p: &Palette, margin: i8) -> Frame {
     Frame::new()
         .fill(p.panel)
-        .stroke(Stroke::new(2.0, p.line))
-        .corner_radius(CornerRadius::same(radius))
+        .stroke(Stroke::new(1.0, p.line))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(margin))
-        .shadow(Shadow {
-            offset: [0, 6],
-            blur: 0,
-            spread: 0,
-            color: p.shadow,
-        })
+        .shadow(crate::theme::shadow(p))
 }
 
-/// Makes a drawn card clickable, with a coral outline and a hand cursor on hover.
-fn clickable(ui: &Ui, shown: Response, radius: u8) -> Response {
+/// Makes a drawn card clickable, with an ink outline and a hand cursor on hover (hover is not
+/// selection, so it is never the accent: doc 19 S3.4).
+fn clickable(ui: &Ui, p: &Palette, shown: Response, radius: u8) -> Response {
     let response = ui.interact(shown.rect, shown.id.with("click"), Sense::click());
     if response.hovered() {
         ui.painter().rect_stroke(
             shown.rect,
             CornerRadius::same(radius),
-            Stroke::new(2.5, ACCENT),
+            Stroke::new(1.5, p.ink),
             StrokeKind::Inside,
         );
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -388,23 +421,20 @@ fn clickable(ui: &Ui, shown: Response, radius: u8) -> Response {
 fn paint_icon(ui: &Ui, r: Rect, icon: Icon, p: &Palette) {
     let painter = ui.painter();
     let c = r.center();
-    let ink = Stroke::new(4.0, SANCHO_INK);
+    let ink = Stroke::new(3.0, p.ink);
     match icon {
         Icon::Texture(texture) => paint_texture(ui, &texture, r),
         Icon::Plus => {
-            painter.circle_filled(c, 22.0, ACCENT);
+            painter.circle_filled(c, 22.0, p.chip);
+            painter.circle_stroke(c, 22.0, Stroke::new(1.0, p.line));
             painter.line_segment([c - vec2(10.0, 0.0), c + vec2(10.0, 0.0)], ink);
             painter.line_segment([c - vec2(0.0, 10.0), c + vec2(0.0, 10.0)], ink);
         }
         Icon::Arrow => {
-            let fill = if p.dark {
-                Color32::from_rgb(0x3E, 0x4A, 0x6B)
-            } else {
-                p.chip
-            };
+            let fill = p.chip;
             painter.circle_filled(c, 22.0, fill);
-            painter.circle_stroke(c, 22.0, Stroke::new(2.0, p.line));
-            let ink = Stroke::new(4.0, p.ink);
+            painter.circle_stroke(c, 22.0, Stroke::new(1.5, p.line));
+            let ink = Stroke::new(3.0, p.ink);
             painter.line_segment([c - vec2(10.0, 0.0), c + vec2(9.0, 0.0)], ink);
             painter.line_segment([c + vec2(10.0, 0.0), c + vec2(2.0, -8.0)], ink);
             painter.line_segment([c + vec2(10.0, 0.0), c + vec2(2.0, 8.0)], ink);
@@ -414,11 +444,11 @@ fn paint_icon(ui: &Ui, r: Rect, icon: Icon, p: &Palette) {
 
 fn recent_projects(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) {
     let p = m.palette;
-    card_frame(&p, 24, 22).shadow(Shadow::NONE).show(ui, |ui| {
+    card_frame(&p, 22).shadow(Shadow::NONE).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new("Recent projects")
-                .size(18.0)
+                .size(16.0)
                 .strong()
                 .color(p.ink),
         );
@@ -429,7 +459,7 @@ fn recent_projects(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeActio
                     "No projects yet. Start something new, or open an example to see how one \
                      goes from idea to cut list.",
                 )
-                .size(15.0)
+                .size(13.0)
                 .color(p.muted),
             );
         }
@@ -439,9 +469,10 @@ fn recent_projects(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeActio
             }
         }
         ui.add_space(4.0);
+        let names: Vec<&str> = Stage::ALL.iter().map(|s| s.shown()).collect();
         ui.label(
-            RichText::new(format!("Dots: {}", STAGES.join(" \u{b7} ")))
-                .size(13.0)
+            RichText::new(format!("Dots: {}", names.join(" \u{b7} ")))
+                .size(11.0)
                 .color(p.muted),
         );
     });
@@ -452,16 +483,16 @@ fn recent_row(ui: &mut Ui, p: &Palette, r: &Recent) -> Response {
         ui.set_min_height(40.0);
         let (icon, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
         ui.painter()
-            .rect_filled(icon, CornerRadius::same(8), p.chip);
+            .rect_filled(icon, CornerRadius::same(10), p.chip);
         let initial: String = r.name.chars().take(1).collect();
         ui.painter().text(
             icon.center(),
             Align2::CENTER_CENTER,
             initial,
-            FontId::proportional(15.0),
+            FontId::proportional(13.0),
             p.ink,
         );
-        let fixed = 5.0 * 17.0 + 120.0 + 130.0 + 40.0;
+        let fixed = STAGES as f32 * DOT_STEP + 120.0 + 130.0 + 40.0;
         let name_width = (ui.available_width() - fixed).max(120.0);
         ui.allocate_ui_with_layout(
             vec2(name_width, 28.0),
@@ -477,41 +508,53 @@ fn recent_row(ui: &mut Ui, p: &Palette, r: &Recent) -> Response {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.set_width(120.0);
-                ui.label(RichText::new(&r.when).size(14.0).color(p.muted));
+                ui.label(RichText::new(&r.when).size(13.0).color(p.muted));
             },
         );
-        let (fill, text) = match r.chip_kind {
-            ChipKind::Waiting => (CHIP_WAITING, SANCHO_INK),
-            ChipKind::Done => (CHIP_DONE, SANCHO_INK),
-            ChipKind::Neutral => (p.chip, p.ink),
+        // The chip's words say what it is (register P5: one small fact). Painted, so it stays
+        // its own size in a row that is taller than it; waiting work is marked by a dot.
+        let words = if r.chip_kind == ChipKind::Waiting {
+            format!("\u{2022} {}", r.chip)
+        } else {
+            r.chip.clone()
         };
-        Frame::new()
-            .fill(fill)
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(10, 3))
-            .show(ui, |ui| {
-                ui.label(RichText::new(&r.chip).size(13.0).strong().color(text));
-            });
+        let galley = ui
+            .painter()
+            .layout_no_wrap(words, FontId::proportional(11.0), p.ink);
+        let (chip, _) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
+        ui.painter()
+            .rect_filled(chip, CornerRadius::same(4), p.chip);
+        ui.painter()
+            .galley(chip.center() - galley.size() / 2.0, galley, p.ink);
     });
-    clickable(ui, row.response, 14)
+    clickable(ui, p, row.response, 10)
 }
 
+/// The distance between two stage dots.
+const DOT_STEP: f32 = 13.0;
+
+/// The eight stages as dots: done is filled ink, the stage under way a ring of ink, the rest a
+/// faint ring. Shape, not colour, tells them apart.
 fn stage_dots(ui: &mut Ui, p: &Palette, done: u8, under_way: bool) {
-    let (rect, response) = ui.allocate_exact_size(vec2(5.0 * 17.0, 14.0), Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(STAGES as f32 * DOT_STEP, 14.0), Sense::hover());
     let painter = ui.painter();
-    for i in 0..5u8 {
-        let c = pos2(rect.left() + 7.0 + f32::from(i) * 17.0, rect.center().y);
+    for (i, _) in Stage::ALL.iter().enumerate() {
+        let i = i as u8;
+        let c = pos2(rect.left() + 6.0 + f32::from(i) * DOT_STEP, rect.center().y);
         if i < done {
-            painter.circle_filled(c, 6.0, STAGE_DONE);
+            painter.circle_filled(c, 4.5, p.ink);
         } else if i == done && under_way {
-            painter.circle_filled(c, 6.0, STAGE_NOW);
+            painter.circle_stroke(c, 4.0, Stroke::new(1.5, p.ink));
         } else {
-            painter.circle_stroke(c, 5.0, Stroke::new(2.0, p.line));
+            painter.circle_stroke(c, 4.0, Stroke::new(1.0, p.line));
         }
     }
-    let now = STAGES.get(usize::from(done)).copied().unwrap_or("finished");
+    let now = Stage::ALL
+        .get(usize::from(done))
+        .map_or("finished", |s| s.shown());
     response.on_hover_text(format!(
-        "{} of 5 stages done{}",
+        "{} of {STAGES} stages done{}",
         done,
         if under_way {
             format!("; {now} under way")
@@ -523,7 +566,7 @@ fn stage_dots(ui: &mut Ui, p: &Palette, done: u8, under_way: bool) {
 
 fn workshop(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) {
     let p = m.palette;
-    card_frame(&p, 24, 20).shadow(Shadow::NONE).show(ui, |ui| {
+    card_frame(&p, 20).shadow(Shadow::NONE).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // The text gets the whole row; the buttons sit on their own row under it, so a long
         // adapter name never runs under a button.
@@ -542,7 +585,7 @@ fn workshop(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) {
                         .color(p.ink),
                 );
                 ui.add(
-                    egui::Label::new(RichText::new(&m.workshop_line).size(15.0).color(p.muted))
+                    egui::Label::new(RichText::new(&m.workshop_line).size(13.0).color(p.muted))
                         .wrap(),
                 );
             });
@@ -554,10 +597,10 @@ fn workshop(ui: &mut Ui, m: &HomeModel<'_>, action: &mut Option<HomeAction>) {
                 ("Import project", HomeAction::ImportProject),
                 ("Examples", HomeAction::Examples),
             ] {
-                let button = egui::Button::new(RichText::new(label).size(15.0).strong())
-                    .min_size(vec2(0.0, 44.0))
+                let button = egui::Button::new(RichText::new(label).size(13.0))
+                    .min_size(vec2(0.0, 32.0))
                     .fill(p.bg2)
-                    .stroke(Stroke::new(2.0, p.line));
+                    .stroke(Stroke::new(1.0, p.line));
                 if ui.add(button).clicked() {
                     *action = Some(what);
                 }
@@ -572,11 +615,11 @@ fn paint_toolbox(ui: &Ui, r: Rect, p: &Palette) {
         pos2(r.left() + 3.0, r.top() + 16.0),
         pos2(r.right() - 3.0, r.bottom() - 4.0),
     );
-    painter.rect_filled(body, CornerRadius::same(6), crate::theme::WOOD);
+    painter.rect_filled(body, CornerRadius::same(4), crate::theme::WOOD);
     painter.rect_stroke(
         body,
-        CornerRadius::same(6),
-        Stroke::new(2.5, SANCHO_INK),
+        CornerRadius::same(4),
+        Stroke::new(1.5, SANCHO_INK),
         StrokeKind::Inside,
     );
     let handle = Rect::from_min_max(
@@ -586,7 +629,7 @@ fn paint_toolbox(ui: &Ui, r: Rect, p: &Palette) {
     painter.rect_stroke(
         handle,
         CornerRadius::same(4),
-        Stroke::new(2.5, p.ink),
+        Stroke::new(1.5, p.ink),
         StrokeKind::Inside,
     );
     painter.line_segment(
@@ -594,7 +637,7 @@ fn paint_toolbox(ui: &Ui, r: Rect, p: &Palette) {
             pos2(body.left(), body.top() + 9.0),
             pos2(body.right(), body.top() + 9.0),
         ],
-        Stroke::new(2.0, SANCHO_INK),
+        Stroke::new(1.5, SANCHO_INK),
     );
 }
 
@@ -603,12 +646,12 @@ fn aside(ui: &mut Ui, m: &HomeModel<'_>) {
     ui.add_space(12.0);
     Frame::new()
         .fill(PAPER)
-        .stroke(Stroke::new(2.0, SANCHO_INK))
-        .corner_radius(CornerRadius::same(22))
+        .stroke(Stroke::new(1.5, SANCHO_INK))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::symmetric(18, 16))
         .show(ui, |ui| {
             ui.set_max_width(250.0);
-            ui.label(RichText::new(m.sancho_says).size(19.0).color(SANCHO_INK));
+            ui.label(RichText::new(m.sancho_says).size(16.0).color(SANCHO_INK));
         });
     let (figure, _) = ui.allocate_exact_size(vec2(200.0, 330.0), Sense::hover());
     let tail = figure.center_top() + vec2(-8.0, 0.0);
@@ -619,7 +662,7 @@ fn aside(ui: &mut Ui, m: &HomeModel<'_>) {
             tail + vec2(4.0, 14.0),
         ],
         PAPER,
-        Stroke::new(2.0, SANCHO_INK),
+        Stroke::new(1.5, SANCHO_INK),
     ));
     sancho::paint(
         ui.painter(),

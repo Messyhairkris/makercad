@@ -15,6 +15,17 @@ eight tested library crates written mostly by the Crew (units, nesting, inventor
 journal, rules, Sancho, hardware probe). **You cannot yet model anything in it**: the toolbox has only
 view buttons. That is the biggest gap between what exists and what the program is for.
 
+## Since the pause (2026-11-28)
+
+Kris and the Crew (Gordon) wrote the UI direction: `docs/design/19_Style_Guide.md` (canonical) and
+its illustrated version in `makercad_v5/UI_direction` beside the repo. Its first pass is built (D36):
+the drawn-not-rendered colours and ladders (held by `tools/style_lint.py`), the Project rail of eight
+stages, the step strip with one next action derived from the project's facts (`journey.rs`), Guided
+and Direct, the view bar and the title block; the left toolbox is gone. **Work goes on toward the
+finished program with Kris checking in remotely.** Next is the modelling tools, built the guide's
+way: each tool is what a step of the strip runs (S10.5), so "Draw the outline" opens the real sketch
+tool. The section "Where the program stands against this guide" at the end of doc 19 is the order.
+
 ## What to do first
 
 1. **Run it.** Download the newest `makercad-testNN-windows-x64.zip` from
@@ -53,7 +64,9 @@ D26 BodyKun placeholder, D27 Sancho is a scale figure first, D28 public repo and
 FigCraft files as UI (proposed), **D30** tools and materials are global or local, **D31** tools can be
 there only some days, **D32** Sancho is never the channel for alerts (he reacts, like a game
 character), **D33** tools are anything that modifies or refines a material, and the list stays small
-and common, **D34** a project measures in one system and every typed length is turned into it. All in
+and common, **D34** a project measures in one system and every typed length is turned into it,
+**D35** a scanner keeps personal data out of the public repo, **D36** doc 19 governs every screen and
+its numbers are enforced by `tools/style_lint.py`. All in
 `docs/design/16_Modules_Compatibility_and_Growth.md`.
 
 ## Waiting on Kris

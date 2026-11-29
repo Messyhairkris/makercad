@@ -117,6 +117,12 @@ pub enum Act {
     Workshop,
     /// Finish the open project: offer its leftover local materials to the workshop.
     FinishProject,
+    /// Guided (true: the rail, the step strip and its why line) or Direct (doc 19 S4).
+    SetGuided(bool),
+    /// Show the step strip again, or fold it to one line (S10.10).
+    ShowSteps(bool),
+    /// Go to where a stage's work happens (the Project rail).
+    GoToStage(crate::journey::Stage),
     /// Not built yet.
     Later(Later),
 }
@@ -276,6 +282,22 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "View",
             Act::Findings,
         )),
+        cmd(
+            "app.intent",
+            "Guided: show the steps",
+            "Guided mode",
+            "step by step steps help beginner next walk me through rail strip stages show",
+            "View",
+            Act::SetGuided(true),
+        ),
+        cmd(
+            "app.intent",
+            "Direct: hide the steps",
+            "Direct mode",
+            "just let me work expert quiet hide steps rail strip stages",
+            "View",
+            Act::SetGuided(false),
+        ),
         cmd(
             "env.stock",
             "My workshop",

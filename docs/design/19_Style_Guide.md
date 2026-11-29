@@ -1,9 +1,14 @@
 # 19 - The UI and interaction style guide
 
 **Canonical rule set.** The illustrated version, with the reference screenshots and the
-annotated figures, is the chat artifact
-`runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/ui-guide/MakerCAD-UI-direction.html`
-(kept out of this repository because the references in it are third-party images).
+annotated figures, is `makercad_v5/UI_direction/MakerCAD UI direction.html` beside this
+repository (its source is `MakerCAD-UI-direction.source.html` there, rebuilt with `build.py`).
+It is kept out of this repository because the references in it are third-party images. If the
+two disagree, this file wins and both are fixed in the same change.
+
+**Enforced, not remembered.** `tools/style_lint.py` (run by the cloud build) fails on a text
+size, corner radius or line width off its ladder (S3.6 to S3.8) and on a colour named outside
+`apps/mk-desktop/src/theme.rs` (S3.3); `--fix` moves a literal to its ladder step.
 
 Written 2026-11-28 for Claude as PA and for the Crew. Read this before any work on a screen,
 a panel, a control, an icon, a message, or a flow. Where this document and an older design
@@ -41,7 +46,7 @@ ladder as drafting weights, washes only in Atelier).
 
 The full record - which models work, which silently ignore images, and the exact command - is
 `runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/VISION.md` in the ATLAS harness, and the
-tool is `MakerCAD	oolsision_probe.py`. Use it before writing a rule about how something
+tool is `MakerCAD/tools/vision_probe.py`. Use it before writing a rule about how something
 looks: a fluent wrong description and a right one are impossible to tell apart without a check.
 
 ## The design position
@@ -477,3 +482,45 @@ decision.
    for the shape: one consistent 1.5 px stroke, no sketchy double lines.
 8. **The precision shown on screen.** Already decided as 1/64 in for imperial and 0.01 mm
    for metric (D34); confirm the metric default is right for a maker.
+9. **The accent's contrast** (found while building it, 2026-11-28). Ink on `#b5763c` measures
+   3.9:1: enough for bold or large text (WCAG 3:1), short of the 4.5:1 small body text needs.
+   The one filled button carries strong 13 px text. Recommendation: keep `#b5763c`, or lighten it
+   to `#c98a4e` (5.0:1) if the button's label must pass as small text.
+10. **The muted ink** (found the same way). `#6b7075` measures 4.1:1 on a chip (`#eae7df`), under
+    4.5:1. The program uses `#62676c` (4.6:1 on a chip, 5.1:1 on the paper), a shade darker.
+    Recommendation: adopt `#62676c` in S3.3.
+
+## Where the program stands against this guide (2026-11-28)
+
+Built in the first pass (`theme.rs`, `shell.rs`, `journey.rs`, `home.rs`; STATUS.md has the
+evidence):
+
+- The five colour roles and the three ladders, in every look (S3.3 to S3.9), held by
+  `tools/style_lint.py`. The stage is flat `env`, not a sky; hover is never the accent.
+- Alerts are a mark and a word as well as brick red (S3.5): the Findings panel's rows.
+- The cutting mat is graph paper, 10 mm and 50 mm lines (S3.12; the bench stage only).
+- Guided and Direct, one switch in the application bar right of undo and redo, remembered
+  (S4.2 to S4.6), also in command search.
+- The Project rail: the eight stages in the maker's words, the program's word on hover, done,
+  now and later told apart by shape (S2.2, S10.8).
+- The step strip: one next action derived from the project's facts (`journey::next_step`, S5.3),
+  its why line, the one filled accent button when the command exists, and "comes in P3" when it
+  does not; "Hide steps" folds it to one line (S10.10).
+- The left toolbox column is gone: the view commands are a view bar on the canvas, and the
+  title block (name, what it is for, units, date) sits once at the canvas's bottom right (S3.16).
+- The opening screen has one filled button: "Start a project", or "Open it" when one is under way
+  (S10.7). Its project rows show the eight stages.
+
+Not built yet, in the order the journey needs them:
+
+1. **The modelling tools** (sketch, extrude, fillet...), so "Draw the outline" runs the real
+   sketch tool with the plane and size filled in (S10.5). Until then the strip's first steps can
+   only say when their tool comes.
+2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
+   screen of nine questions; it should become the task panel and the strip, each question asked
+   at its moment with a default that Enter accepts.
+3. Skipping a step recorded in the project log (S5.4, S10.11) and undo covering answers (S10.13).
+4. The browser tree, the timeline, ribbon groups under the tabs, the marking menu and the
+   Fusion shortcuts (S2.1, S6.3, S6.4).
+5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
+   (S8.1); graph paper on the floor stage (SolidCraft draws that grid today).

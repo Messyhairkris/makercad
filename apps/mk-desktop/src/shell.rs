@@ -1,6 +1,7 @@
-//! The workspace's shell around a design (doc 11 §11.4, `docs/design/ui-v2`): the project bar
-//! along the top, the environment tabs under it, the toolbox down the left, the status bar along
-//! the bottom, and command search over all of it (Ctrl+K).
+//! The workspace's shell around a design (doc 11 §11.4; doc 19, the style guide): the
+//! application bar along the top, the environment tabs under it, the **Project rail** down the
+//! left and the **step strip** along the bottom (both Guided only, S4.4), the view bar and the
+//! title block over the canvas, the status bar, and command search over all of it (Ctrl+K).
 //!
 //! Each piece draws itself and returns the [`Act`] the person asked for; `lib.rs` carries it
 //! out, so a click, a search result and a shortcut all go the same way. Icons come from the
@@ -16,14 +17,19 @@ use solidcraft_viewport::StandardView;
 use crate::commands::{self, Act, Command, Later, Units};
 use crate::environments::{Env, MORE};
 use crate::icons::Icons;
-use crate::theme::{Look, Palette, ACCENT, CHIP_WAITING, LINK, STAGE_NOW};
+use crate::journey::{Stage, State, Step};
+use crate::theme::{Look, Palette, ACCENT, SANCHO_INK};
 
 /// The project bar's height.
-pub const BAR_H: f32 = 56.0;
+pub const BAR_H: f32 = 52.0;
 /// The environment tabs' height.
-pub const TABS_H: f32 = 44.0;
-/// The toolbox's width.
-pub const TOOL_W: f32 = 76.0;
+pub const TABS_H: f32 = 40.0;
+/// The Project rail's width.
+pub const RAIL_W: f32 = 188.0;
+/// The step strip's height, open: a label, the step, and its why line.
+pub const STRIP_H: f32 = 76.0;
+/// The folded step strip's height (S10.10: one line).
+pub const STRIP_FOLDED_H: f32 = 30.0;
 
 /// What the shell's pieces draw with: the look's colours and the icons.
 pub struct Kit<'a> {
@@ -108,8 +114,8 @@ fn icon_button(
         ui.painter().rect(
             rect,
             CornerRadius::same(10),
-            if selected { kit.p.chip } else { kit.p.bg2 },
-            Stroke::new(1.5, if hovered { ACCENT } else { kit.p.line }),
+            kit.p.chip,
+            Stroke::new(1.0, if hovered { kit.p.muted } else { kit.p.line }),
             StrokeKind::Inside,
         );
     }
@@ -144,10 +150,13 @@ pub struct BarModel<'a> {
     pub sancho: Option<(bool, String)>,
     /// SolidCraft's examples (name, one line), for the name's menu.
     pub examples: &'a [(&'static str, &'static str)],
+    /// Guided (the rail and the step strip) or Direct.
+    pub guided: bool,
 }
 
-/// The project bar: home, the project's name and its menu, what it is, command search, undo and
-/// redo, Sancho, help and settings.
+/// The application bar (doc 19 S2.1): home, the project's name and its menu, command search, undo
+/// and redo, the mode switch right of them (S4.3), Sancho, help and settings. What the project is
+/// for lives in the title block, its one home (S10.9), not here.
 pub fn project_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &BarModel<'_>) -> Option<Act> {
     let mut act = None;
     ui.horizontal_centered(|ui| {
@@ -168,7 +177,7 @@ pub fn project_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &BarModel<'_>) -> Option<A
         ui.add_space(4.0);
         let menu = ui.menu_button(
             RichText::new(format!("{}     ", m.name))
-                .size(18.0)
+                .size(16.0)
                 .strong()
                 .color(kit.p.ink),
             |ui| {
@@ -192,9 +201,6 @@ pub fn project_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &BarModel<'_>) -> Option<A
         );
         let r = menu.response.rect;
         paint_caret(ui, pos2(r.right() - 16.0, r.center().y), kit.p.muted);
-        if let Some(about) = m.about {
-            intent_pill(ui, kit, about);
-        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(
@@ -236,7 +242,11 @@ pub fn project_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &BarModel<'_>) -> Option<A
                     act = Some(Act::Sancho);
                 }
             }
-            ui.add_space(6.0);
+            ui.add_space(8.0);
+            if let Some(guided) = mode_switch(ui, kit, m.guided) {
+                act = Some(Act::SetGuided(guided));
+            }
+            ui.add_space(8.0);
             let redo_hint = m.redo.map_or("Nothing to redo".to_string(), |l| {
                 format!("Redo: {l} (Ctrl+Y)")
             });
@@ -280,60 +290,83 @@ pub fn project_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &BarModel<'_>) -> Option<A
     act
 }
 
-/// The pill saying what the project is: the person's intent, or an example's one line.
-fn intent_pill(ui: &mut Ui, kit: &mut Kit<'_>, about: &str) {
-    let text = format!("Example: {about}");
-    let font = FontId::proportional(13.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.clone(), font.clone(), kit.p.muted);
-    let room = (ui.available_width() - 470.0).max(120.0);
-    let w = (galley.size().x + 44.0).min(room);
-    let (rect, response) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(16),
-        kit.p.bg2,
-        Stroke::new(1.5, kit.p.line),
-        StrokeKind::Inside,
-    );
-    kit.paint(
-        ui,
-        "app.intent",
-        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(20.0, 20.0)),
-        "Intent",
-        false,
-    );
-    let clip = Rect::from_min_max(
-        pos2(rect.left() + 32.0, rect.top()),
-        pos2(rect.right() - 12.0, rect.bottom()),
-    );
-    ui.painter_at(clip).text(
-        pos2(clip.left(), rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font,
-        kit.p.muted,
-    );
-    response.on_hover_text(format!(
-        "What this project is. For your own projects the Quest asks what you want to make (P2).\n\n{about}"
-    ));
+/// The mode switch (doc 19 S4.3): one control, always here, the current mode in a word. It never
+/// asks or warns (S4.6). Returns the mode chosen this frame, if any.
+fn mode_switch(ui: &mut Ui, kit: &mut Kit<'_>, guided: bool) -> Option<bool> {
+    let mut chosen = None;
+    // Right to left: Direct is drawn first so Guided reads first.
+    let segments = [
+        (
+            false,
+            "Direct",
+            "Direct: the steps and the stages are folded away; every command is still in search \
+             (Ctrl+K). Click to switch. Nothing is lost.",
+        ),
+        (
+            true,
+            "Guided",
+            "Guided: the stages down the left and one next step along the bottom. Click to \
+             switch. Nothing is lost.",
+        ),
+    ];
+    let font = FontId::proportional(11.0);
+    // The two halves touch: one control, not two buttons.
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
+    for (value, label, hint) in segments {
+        let on = guided == value;
+        let galley = ui.painter().layout_no_wrap(
+            label.to_string(),
+            font.clone(),
+            if on { kit.p.ink } else { kit.p.muted },
+        );
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(galley.size().x + 20.0, 26.0), Sense::click());
+        let corners = if value {
+            CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: 0,
+                se: 0,
+            }
+        } else {
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 4,
+                se: 4,
+            }
+        };
+        ui.painter().rect(
+            rect,
+            corners,
+            if on { kit.p.chip } else { kit.p.panel },
+            Stroke::new(1.0, if on { kit.p.ink } else { kit.p.line }),
+            StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, kit.p.ink);
+        if response.on_hover_text(hint).clicked() && !on {
+            chosen = Some(value);
+        }
+    }
+    ui.spacing_mut().item_spacing.x = gap;
+    chosen
 }
 
 /// The search box in the project bar; a click opens command search.
 fn search_box(ui: &mut Ui, kit: &mut Kit<'_>) -> Response {
     let w = 300.0_f32.min((ui.available_width() - 40.0).max(160.0));
-    let (rect, response) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
     let stroke = if response.hovered() {
-        ACCENT
+        kit.p.muted
     } else {
         kit.p.line
     };
     ui.painter().rect(
         rect,
-        CornerRadius::same(18),
+        CornerRadius::same(10),
         kit.p.panel,
-        Stroke::new(1.5, stroke),
+        Stroke::new(1.0, stroke),
         StrokeKind::Inside,
     );
     kit.paint(
@@ -347,14 +380,14 @@ fn search_box(ui: &mut Ui, kit: &mut Kit<'_>) -> Response {
         pos2(rect.left() + 38.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Search or say what to do\u{2026}",
-        FontId::proportional(14.0),
+        FontId::proportional(13.0),
         kit.p.muted,
     );
     if rect.width() > 230.0 {
         let chip =
             Rect::from_center_size(pos2(rect.right() - 32.0, rect.center().y), vec2(46.0, 22.0));
         ui.painter()
-            .rect_filled(chip, CornerRadius::same(6), kit.p.chip);
+            .rect_filled(chip, CornerRadius::same(4), kit.p.chip);
         ui.painter().text(
             chip.center(),
             Align2::CENTER_CENTER,
@@ -373,7 +406,7 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
         ui.add_space(4.0);
         for env in Env::TABS {
             let on = env == active;
-            let font = FontId::proportional(15.0);
+            let font = FontId::proportional(13.0);
             let colour = if on { kit.p.ink } else { kit.p.muted };
             let galley = ui
                 .painter()
@@ -391,14 +424,16 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
                         se: 0,
                     },
                     kit.p.panel,
-                    Stroke::new(1.5, kit.p.line),
+                    Stroke::new(1.0, kit.p.line),
                     StrokeKind::Inside,
                 );
+                // The tab you are on is underlined in ink at structure weight (S3.6); the accent
+                // is kept for the one next action (S3.4).
                 let bar = Rect::from_min_max(
-                    pos2(rect.left() + 12.0, rect.bottom() - 4.0),
+                    pos2(rect.left() + 12.0, rect.bottom() - 3.0),
                     pos2(rect.right() - 12.0, rect.bottom()),
                 );
-                ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+                ui.painter().rect_filled(bar, CornerRadius::ZERO, kit.p.ink);
             } else if response.hovered() {
                 ui.painter()
                     .rect_filled(rect, CornerRadius::same(10), kit.p.chip);
@@ -428,7 +463,7 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
         ui.spacing_mut().interact_size.y = 30.0;
         ui.spacing_mut().button_padding = vec2(10.0, 4.0);
         ui.menu_button(
-            RichText::new("+ environment").size(14.0).color(kit.p.muted),
+            RichText::new("+ environment").size(13.0).color(kit.p.muted),
             |ui| {
                 ui.label(
                     RichText::new("More environments, each loaded when a project needs it")
@@ -440,7 +475,7 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
                         ui.allocate_exact_size(vec2(330.0, 34.0), Sense::click());
                     if response.hovered() {
                         ui.painter()
-                            .rect_filled(rect, CornerRadius::same(8), kit.p.chip);
+                            .rect_filled(rect, CornerRadius::same(10), kit.p.chip);
                     }
                     kit.paint(
                         ui,
@@ -456,14 +491,14 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
                         pos2(rect.left() + 38.0, rect.center().y),
                         Align2::LEFT_CENTER,
                         more.name,
-                        FontId::proportional(15.0),
+                        FontId::proportional(13.0),
                         kit.p.ink,
                     );
                     ui.painter().text(
                         pos2(rect.right() - 8.0, rect.center().y),
                         Align2::RIGHT_CENTER,
                         format!("comes in {}", more.plan.phase),
-                        FontId::proportional(12.0),
+                        FontId::proportional(11.0),
                         kit.p.muted,
                     );
                     if response.on_hover_text(more.plan.does).clicked() {
@@ -481,8 +516,8 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
     act
 }
 
-/// The toolbox's view group: the commands that work on the view today. The sketch and make tools
-/// join it with the modelling tools (next in P1).
+/// The view bar's commands (doc 19 section 3, Fusion's navigation bar and view cube): they work
+/// on the view, so they live on the canvas, not in a column beside it.
 const VIEW_TOOLS: [(&str, &str, &str, Act); 6] = [
     (
         "view.fit",
@@ -522,57 +557,393 @@ const VIEW_TOOLS: [(&str, &str, &str, Act); 6] = [
     ),
 ];
 
-/// The toolbox down the left of the Design workspace.
-pub fn toolbox(ui: &mut Ui, kit: &mut Kit<'_>) -> Option<Act> {
+/// The view bar: a small strip of view commands at the bottom centre of the canvas, `bottom`
+/// being the canvas's bottom edge (the step strip sits below the canvas, never over it).
+pub fn view_bar(ui: &mut Ui, kit: &mut Kit<'_>, canvas: Rect) -> Option<Act> {
     let mut act = None;
-    ui.vertical_centered(|ui| {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("Toolbox")
-                .size(11.0)
-                .strong()
-                .color(kit.p.muted),
-        );
-        ui.add_space(4.0);
-        ui.label(RichText::new("VIEW").size(10.0).strong().color(kit.p.muted));
-        for (icon, label, hint, tool) in VIEW_TOOLS {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(TOOL_W - 12.0, 54.0), Sense::click());
-            if response.hovered() {
-                ui.painter().rect(
-                    rect,
-                    CornerRadius::same(10),
-                    kit.p.chip,
-                    Stroke::new(1.5, ACCENT),
-                    StrokeKind::Inside,
-                );
-            }
-            kit.paint(
-                ui,
-                icon,
-                Rect::from_center_size(pos2(rect.center().x, rect.top() + 19.0), vec2(28.0, 28.0)),
-                label,
-                false,
-            );
-            ui.painter().text(
-                pos2(rect.center().x, rect.bottom() - 8.0),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(11.0),
-                kit.p.ink,
-            );
-            if response.on_hover_text(hint).clicked() {
-                act = Some(tool);
-            }
+    let size = 34.0;
+    let w = VIEW_TOOLS.len() as f32 * size + 16.0;
+    let bar = Rect::from_center_size(
+        pos2(canvas.center().x, canvas.bottom() - 30.0),
+        vec2(w, size + 8.0),
+    );
+    ui.painter().rect(
+        bar,
+        CornerRadius::same(10),
+        kit.p.panel,
+        Stroke::new(1.0, kit.p.line),
+        StrokeKind::Inside,
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(vec2(8.0, 4.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 0.0;
+    for (icon, label, hint, tool) in VIEW_TOOLS {
+        if icon_button(&mut child, kit, icon, label, hint, true, false, size).clicked() {
+            act = Some(tool);
         }
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("Sketch and make tools come next")
-                .size(10.0)
-                .color(kit.p.muted),
+    }
+    act
+}
+
+/// What the Project rail shows: the eight stages and where each stands, for a project called
+/// `name`; `intent` is what the project is for, shown on the first stage's hover.
+pub struct RailModel<'a> {
+    /// Each stage and where it stands.
+    pub states: [(Stage, State); 8],
+    /// What the project is for, if it says.
+    pub intent: Option<&'a str>,
+}
+
+/// The Project rail (doc 19 S2.2, register P2): the eight stages, always in the same order, in
+/// the maker's words with the program's word on hover (S10.8). Done is a filled ink dot, the stage
+/// of the next action a ring of ink and strong, the rest greyed but shown. A click goes to where
+/// the stage's work happens.
+pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option<Act> {
+    let mut act = None;
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new("THE PROJECT")
+            .size(11.0)
+            .strong()
+            .color(kit.p.muted),
+    );
+    ui.add_space(6.0);
+    let n = m.states.len();
+    for (i, (stage, state)) in m.states.iter().enumerate() {
+        // A stage with no place of its own yet (what it is for) answers hover only.
+        let sense = if stage.place().is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), sense);
+        if response.hovered() && stage.place().is_some() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(4), kit.p.chip);
+        }
+        let dot = pos2(rect.left() + 12.0, rect.center().y);
+        // The thread between the stages: a hairline, so the eight read as one journey.
+        if i + 1 < n {
+            ui.painter().line_segment(
+                [dot + vec2(0.0, 6.0), pos2(dot.x, rect.bottom() + 11.0)],
+                Stroke::new(1.0, kit.p.line),
+            );
+        }
+        let text_colour = match state {
+            State::Done => {
+                ui.painter().circle_filled(dot, 5.0, kit.p.ink);
+                kit.p.ink
+            }
+            State::Now => {
+                // Where you are: a ring at structure weight (S3.6), never the accent (S3.4).
+                ui.painter().circle_filled(dot, 6.0, kit.p.panel);
+                ui.painter()
+                    .circle_stroke(dot, 6.0, Stroke::new(3.0, kit.p.ink));
+                kit.p.ink
+            }
+            State::Later => {
+                ui.painter().circle_filled(dot, 4.5, kit.p.bg2);
+                ui.painter()
+                    .circle_stroke(dot, 4.5, Stroke::new(1.0, kit.p.muted));
+                kit.p.muted
+            }
+        };
+        let font = FontId::proportional(13.0);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(stage.shown().to_string(), font, text_colour);
+        let at = pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, text_colour);
+        let where_ = match stage.place() {
+            Some(env) => format!("Click to go to {}.", env.name()),
+            None => "Said when the project was made; it heads the title block.".to_string(),
+        };
+        let state_words = match state {
+            State::Done => "done",
+            State::Now => "the next step is here",
+            State::Later => "not yet",
+        };
+        let mut hint = format!(
+            "{} ({}): {state_words}. {where_}",
+            stage.shown(),
+            stage.word()
         );
+        if let (Stage::Intent, Some(intent)) = (stage, m.intent) {
+            hint.push_str(&format!("\n\n{intent}"));
+        }
+        if response.on_hover_text(hint).clicked() {
+            act = Some(Act::GoToStage(*stage));
+        }
+    }
+    act
+}
+
+/// The step strip (doc 19 S5, register P1): the one next action, its why, and the one filled
+/// accent button that does it (S10.7). When the command is not built yet the strip says when it
+/// comes instead of offering a button that does nothing. `shown` false folds it to one line
+/// (S10.10). Returns what was clicked.
+pub fn step_strip(ui: &mut Ui, kit: &mut Kit<'_>, step: Option<&Step>, shown: bool) -> Option<Act> {
+    let mut act = None;
+    if !shown {
+        ui.horizontal_centered(|ui| {
+            ui.label(
+                RichText::new("Steps are hidden.")
+                    .size(11.0)
+                    .color(kit.p.muted),
+            );
+            if ui
+                .add(
+                    egui::Label::new(
+                        RichText::new("Show them")
+                            .size(11.0)
+                            .underline()
+                            .color(kit.p.ink),
+                    )
+                    .sense(Sense::click()),
+                )
+                .on_hover_text("Bring the next step back, at the same stage")
+                .clicked()
+            {
+                act = Some(Act::ShowSteps(true));
+            }
+        });
+        return act;
+    }
+    ui.horizontal_centered(|ui| {
+        let Some(step) = step else {
+            ui.label(
+                RichText::new("Every stage is done. The project is finished.")
+                    .size(13.0)
+                    .color(kit.p.ink),
+            );
+            return;
+        };
+        ui.vertical(|ui| {
+            // Three tight lines: no touch-height rows inside the strip.
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.label(
+                RichText::new(format!("NEXT \u{b7} {}", step.stage.shown().to_uppercase()))
+                    .size(11.0)
+                    .strong()
+                    .color(kit.p.muted),
+            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(step.verb)
+                        .size(16.0)
+                        .strong()
+                        .color(kit.p.ink),
+                );
+                ui.label(RichText::new(&step.object).size(16.0).color(kit.p.ink));
+            });
+            // The why line (S4.4): one sentence, under the step.
+            ui.label(
+                RichText::new(format!("Why: {}", step.why))
+                    .size(11.0)
+                    .color(kit.p.muted),
+            );
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add(
+                    egui::Label::new(RichText::new("Hide steps").size(11.0).color(kit.p.muted))
+                        .sense(Sense::click()),
+                )
+                .on_hover_text(
+                    "Fold the steps to one line. Nothing is lost; one click brings them back.",
+                )
+                .clicked()
+            {
+                act = Some(Act::ShowSteps(false));
+            }
+            ui.add_space(12.0);
+            match (step.act, step.comes_in) {
+                (Some(a), _) => {
+                    let label = RichText::new(step.verb)
+                        .size(13.0)
+                        .strong()
+                        .color(SANCHO_INK);
+                    if ui
+                        .add(
+                            egui::Button::new(label)
+                                .fill(ACCENT)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(10))
+                                .min_size(vec2(160.0, 34.0)),
+                        )
+                        .clicked()
+                    {
+                        act = Some(a);
+                    }
+                }
+                (None, Some(phase)) => {
+                    let galley = ui.painter().layout_no_wrap(
+                        format!("The tool for this comes in {phase}"),
+                        FontId::proportional(11.0),
+                        kit.p.ink,
+                    );
+                    let (chip, _) =
+                        ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(chip, CornerRadius::same(4), kit.p.chip);
+                    ui.painter()
+                        .galley(chip.center() - galley.size() / 2.0, galley, kit.p.ink);
+                }
+                (None, None) => {}
+            }
+        });
     });
     act
+}
+
+/// What the title block shows (doc 19 S3.16).
+pub struct TitleModel<'a> {
+    /// The project's name.
+    pub name: &'a str,
+    /// What it is for: the description line (S10.9).
+    pub about: Option<&'a str>,
+    /// "mm" or "in".
+    pub units: &'a str,
+    /// Today, as YYYY-MM-DD.
+    pub date: &'a str,
+}
+
+/// The sheet's title block, once, at the bottom right of the canvas (S3.16): the project's name,
+/// what it is for, its units and the date, numbers in the mono face (S3.8).
+pub fn title_block(ui: &Ui, kit: &Kit<'_>, canvas: Rect, m: &TitleModel<'_>) {
+    let w = 260.0;
+    let rows = if m.about.is_some() { 3.0 } else { 2.0 };
+    let h = 12.0 + rows * 18.0;
+    let block = Rect::from_min_size(
+        pos2(canvas.right() - w - 12.0, canvas.bottom() - h - 12.0),
+        vec2(w, h),
+    );
+    let painter = ui.painter_at(canvas);
+    painter.rect(
+        block,
+        CornerRadius::ZERO,
+        kit.p.panel,
+        Stroke::new(1.5, kit.p.ink),
+        StrokeKind::Inside,
+    );
+    let mut y = block.top() + 6.0;
+    let left = block.left() + 8.0;
+    let clip = block.shrink2(vec2(8.0, 0.0));
+    let row_line = |y: f32| {
+        painter.line_segment(
+            [pos2(block.left(), y), pos2(block.right(), y)],
+            Stroke::new(1.0, kit.p.line),
+        );
+    };
+    painter.with_clip_rect(clip).text(
+        pos2(left, y),
+        Align2::LEFT_TOP,
+        m.name,
+        FontId::proportional(13.0),
+        kit.p.ink,
+    );
+    y += 18.0;
+    if let Some(about) = m.about {
+        row_line(y);
+        painter.with_clip_rect(clip).text(
+            pos2(left, y + 3.0),
+            Align2::LEFT_TOP,
+            about,
+            FontId::proportional(11.0),
+            kit.p.muted,
+        );
+        y += 18.0;
+    }
+    row_line(y);
+    painter.text(
+        pos2(left, y + 3.0),
+        Align2::LEFT_TOP,
+        format!("UNITS {}", m.units),
+        FontId::monospace(11.0),
+        kit.p.ink,
+    );
+    painter.text(
+        pos2(block.right() - 8.0, y + 3.0),
+        Align2::RIGHT_TOP,
+        m.date,
+        FontId::monospace(11.0),
+        kit.p.ink,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_from_days;
+
+    #[test]
+    fn days_become_calendar_dates() {
+        assert_eq!(date_from_days(0), "1970-01-01");
+        assert_eq!(date_from_days(10_957), "2000-01-01");
+        assert_eq!(date_from_days(11_016), "2000-02-29");
+        assert_eq!(date_from_days(20_785), "2026-11-28");
+        assert_eq!(date_from_days(20_819), "2027-01-01");
+    }
+}
+
+/// Today's local date as `YYYY-MM-DD`, for the title block. Windows is asked for its local time
+/// (a UTC date is a day out every evening west of Greenwich); elsewhere the UTC date is used.
+pub fn today() -> String {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTime {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(time: *mut SystemTime);
+        }
+        let mut t = SystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        // SAFETY: the buffer is a properly sized SYSTEMTIME, which GetLocalTime only fills.
+        unsafe { GetLocalTime(&mut t) };
+        if t.year > 0 {
+            return format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
+        }
+    }
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
+    date_from_days(i64::try_from(days).unwrap_or(0))
+}
+
+/// The date `days` after 1970-01-01, as `YYYY-MM-DD` (the civil-from-days algorithm).
+pub fn date_from_days(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// What the status bar shows.
@@ -603,7 +974,7 @@ pub fn status_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &StatusModel<'_>) -> Option
             kit.paint(ui, "stock.meter", rect, "Material", false);
             ui.label(
                 RichText::new("Material")
-                    .size(12.0)
+                    .size(11.0)
                     .strong()
                     .color(kit.p.ink),
             );
@@ -611,7 +982,7 @@ pub fn status_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &StatusModel<'_>) -> Option
                 RichText::new(
                     "not chosen yet: the meter fills when parts get their boards (Stock & Cut, P3)",
                 )
-                .size(12.0)
+                .size(11.0)
                 .color(kit.p.muted),
             );
         } else {
@@ -620,25 +991,25 @@ pub fn status_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &StatusModel<'_>) -> Option
                     "MakerCAD {}  \u{b7}  foundation build",
                     env!("CARGO_PKG_VERSION")
                 ))
-                .size(12.0)
+                .size(11.0)
                 .color(kit.p.muted),
             );
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(m.backend).size(12.0).color(kit.p.muted))
+            ui.label(RichText::new(m.backend).size(11.0).color(kit.p.muted))
                 .on_hover_text(m.details);
-            ui.label(RichText::new("|").size(12.0).color(kit.p.line));
+            ui.label(RichText::new("|").size(11.0).color(kit.p.line));
             if let Some(mm) = m.sancho_mm {
                 ui.label(
                     RichText::new(format!("Sancho {}", m.units.height(mm)))
-                        .size(12.0)
+                        .size(11.0)
                         .color(kit.p.ink),
                 );
-                ui.label(RichText::new("|").size(12.0).color(kit.p.line));
+                ui.label(RichText::new("|").size(11.0).color(kit.p.line));
             }
             for units in [Units::In, Units::Mm] {
                 let on = m.units == units;
-                let text = RichText::new(units.key()).size(12.0).strong().color(if on {
+                let text = RichText::new(units.key()).size(11.0).strong().color(if on {
                     kit.p.ink
                 } else {
                     kit.p.muted
@@ -653,7 +1024,7 @@ pub fn status_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &StatusModel<'_>) -> Option
                     .add(
                         egui::Button::new(text)
                             .selected(on)
-                            .corner_radius(CornerRadius::same(8))
+                            .corner_radius(CornerRadius::same(10))
                             .min_size(vec2(30.0, 20.0)),
                     )
                     .on_hover_text(hint)
@@ -676,25 +1047,22 @@ pub fn env_page(ui: &mut Ui, kit: &mut Kit<'_>, env: Env) -> Option<Act> {
         let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
         kit.paint(ui, env.icon(), rect, env.name(), false);
         ui.add_space(8.0);
-        ui.label(RichText::new(env.name()).size(28.0).strong().color(kit.p.ink));
+        ui.label(RichText::new(env.name()).size(22.0).strong().color(kit.p.ink));
         ui.add_space(4.0);
         // The chip is painted: a Frame in a centred layout stretches across the window.
         let galley = ui.painter().layout_no_wrap(
             format!("comes in {}", plan.phase),
-            FontId::proportional(13.0),
-            crate::theme::SANCHO_INK,
+            FontId::proportional(11.0),
+            kit.p.ink,
         );
-        let (chip, _) = ui.allocate_exact_size(galley.size() + vec2(24.0, 8.0), Sense::hover());
+        let (chip, _) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
         ui.painter()
-            .rect_filled(chip, CornerRadius::same(12), STAGE_NOW);
-        ui.painter().galley(
-            chip.center() - galley.size() / 2.0,
-            galley,
-            crate::theme::SANCHO_INK,
-        );
+            .rect_filled(chip, CornerRadius::same(4), kit.p.chip);
+        ui.painter()
+            .galley(chip.center() - galley.size() / 2.0, galley, kit.p.ink);
         ui.add_space(12.0);
         ui.allocate_ui(vec2(520.0, 120.0), |ui| {
-            ui.label(RichText::new(plan.does).size(17.0).color(kit.p.ink));
+            ui.label(RichText::new(plan.does).size(16.0).color(kit.p.ink));
         });
         ui.add_space(16.0);
         ui.label(
@@ -779,8 +1147,8 @@ pub fn search_window(
         .anchor(Align2::CENTER_TOP, vec2(0.0, 84.0));
     let frame = Frame::new()
         .fill(kit.p.panel)
-        .stroke(Stroke::new(2.0, kit.p.line))
-        .corner_radius(CornerRadius::same(20))
+        .stroke(Stroke::new(1.5, kit.p.line))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(14));
     let modal = egui::Modal::new(Id::unique("command-search"))
         .area(area)
@@ -790,8 +1158,8 @@ pub fn search_window(
             ui.set_width(640.0);
             Frame::new()
                 .fill(kit.p.bg2)
-                .stroke(Stroke::new(2.0, ACCENT))
-                .corner_radius(CornerRadius::same(14))
+                .stroke(Stroke::new(1.5, kit.p.ink))
+                .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -800,7 +1168,7 @@ pub fn search_window(
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut search.query)
                                 .hint_text("Search or say what to do, like \"put a hole for a screw\"")
-                                .font(FontId::proportional(18.0))
+                                .font(FontId::proportional(16.0))
                                 .align(Align2::LEFT_CENTER)
                                 .frame(Frame::NONE)
                                 .desired_width(ui.available_width() - 40.0),
@@ -812,7 +1180,7 @@ pub fn search_window(
                         if edit.changed() {
                             search.chosen = 0;
                         }
-                        ui.label(RichText::new("Esc").size(12.0).color(kit.p.muted));
+                        ui.label(RichText::new("Esc").size(11.0).color(kit.p.muted));
                     });
                 });
             ui.add_space(6.0);
@@ -823,7 +1191,7 @@ pub fn search_window(
             } else {
                 "Best matches"
             };
-            ui.label(RichText::new(title).size(12.0).strong().color(kit.p.muted));
+            ui.label(RichText::new(title).size(11.0).strong().color(kit.p.muted));
             for (row, &i) in hits.iter().enumerate() {
                 let c = &all[i];
                 let blocked = c.needs_design && !design_open;
@@ -864,7 +1232,7 @@ pub fn search_window(
             ui.add_space(6.0);
             ui.label(
                 RichText::new("Up and Down choose \u{b7} Enter runs \u{b7} Esc closes \u{b7} CAD words work too (fillet, extrude, chamfer)")
-                    .size(12.0)
+                    .size(11.0)
                     .color(kit.p.muted),
             );
         });
@@ -910,15 +1278,17 @@ fn result_row(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if chosen {
+        // The chosen row is the selection: paper a step darker and an accent edge (S3.4).
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), CHIP_WAITING);
+            .rect_filled(rect, CornerRadius::same(10), kit.p.chip);
+        let edge = Rect::from_min_max(rect.left_top(), pos2(rect.left() + 3.0, rect.bottom()));
+        ui.painter().rect_filled(edge, CornerRadius::ZERO, ACCENT);
     } else if response.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), kit.p.chip);
+            .rect_filled(rect, CornerRadius::same(10), kit.p.chip);
     }
-    // The chosen row sits on a warm chip in every look: its text stays dark.
     let (ink, muted) = if chosen {
-        (crate::theme::SANCHO_INK, crate::theme::SANCHO_INK)
+        (kit.p.ink, kit.p.ink)
     } else if dim {
         (kit.p.muted, kit.p.muted)
     } else {
@@ -942,20 +1312,20 @@ fn result_row(
         pos2(rect.left() + 58.0, rect.top() + 36.0),
         Align2::LEFT_CENTER,
         second,
-        FontId::proportional(12.5),
+        FontId::proportional(11.0),
         muted,
     );
     if !key.is_empty() {
         let chip =
             Rect::from_center_size(pos2(rect.right() - 40.0, rect.center().y), vec2(58.0, 24.0));
         ui.painter()
-            .rect_filled(chip, CornerRadius::same(6), kit.p.panel);
+            .rect_filled(chip, CornerRadius::same(4), kit.p.panel);
         ui.painter().text(
             chip.center(),
             Align2::CENTER_CENTER,
             key,
-            FontId::proportional(12.0),
-            LINK,
+            FontId::monospace(11.0),
+            kit.p.ink,
         );
     }
     response

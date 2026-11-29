@@ -7,7 +7,10 @@
 //! SolidCraft design into the facts the packs read, the panel is shown with the golden dresser's
 //! findings (`mk_assist::golden`), and it says so.
 
-use egui::{vec2, Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Sense, Stroke, Ui};
+use egui::{
+    vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, RichText, ScrollArea, Sense, Shape,
+    Stroke, Ui,
+};
 use mk_assist::findings::{Finding, Kind, Location, Severity, Source};
 use mk_assist::golden;
 use mk_assist::panel::{self, Filter, Group, Row};
@@ -17,8 +20,6 @@ use crate::theme::{self, Palette};
 
 /// How wide the panel is.
 pub const WIDTH: f32 = 372.0;
-
-const CRITICAL: Color32 = theme::hex(0xE5534B);
 
 /// What the person did in the panel this frame.
 enum Act {
@@ -106,16 +107,16 @@ impl FindingsPanel {
         ui.add_space(12.0);
         ui.label(
             RichText::new("Sancho's findings")
-                .size(18.0)
+                .size(16.0)
                 .strong()
                 .color(p.ink),
         );
-        ui.label(RichText::new(self.headline()).size(14.0).color(p.ink));
+        ui.label(RichText::new(self.headline()).size(13.0).color(p.ink));
         ui.add_space(2.0);
-        ui.label(RichText::new(&self.note).size(12.0).color(p.muted));
+        ui.label(RichText::new(&self.note).size(11.0).color(p.muted));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Group by").size(12.0).color(p.muted));
+            ui.label(RichText::new("Group by").size(11.0).color(p.muted));
             for (group, name) in [
                 (Group::Severity, "How serious"),
                 (Group::Kind, "Kind"),
@@ -142,7 +143,7 @@ impl FindingsPanel {
                         RichText::new(
                             "Nothing to look at. Sancho has no findings for this design.",
                         )
-                        .size(14.0)
+                        .size(13.0)
                         .color(p.muted),
                     );
                 }
@@ -175,13 +176,53 @@ impl FindingsPanel {
     }
 }
 
-/// The colour that goes with a severity.
-fn severity_colour(severity: Severity) -> Color32 {
+/// The word for a severity. An alert is never colour alone (doc 19 S3.5): a mark and a word.
+fn severity_word(severity: Severity) -> &'static str {
     match severity {
-        Severity::Critical => CRITICAL,
-        Severity::Warning => theme::STAGE_NOW,
-        Severity::Info => theme::LINK,
+        Severity::Critical => "Critical",
+        Severity::Warning => "Warning",
+        Severity::Info => "Note",
     }
+}
+
+/// The colour of a severity's mark and word: `alert` for what needs acting on, muted ink for a
+/// note.
+fn severity_colour(p: &Palette, severity: Severity) -> Color32 {
+    match severity {
+        Severity::Critical | Severity::Warning => theme::ALERT,
+        Severity::Info => p.muted,
+    }
+}
+
+/// A severity's mark: a filled triangle (critical), an open one (warning), an open circle (a
+/// note), each with its sign, so the three differ in shape as well as in colour.
+fn severity_mark(ui: &mut Ui, p: &Palette, severity: Severity) {
+    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+    let c = rect.center();
+    let colour = severity_colour(p, severity);
+    let painter = ui.painter();
+    let triangle = vec![c + vec2(0.0, -7.0), c + vec2(7.5, 6.0), c + vec2(-7.5, 6.0)];
+    let (sign, sign_colour) = match severity {
+        Severity::Critical => {
+            painter.add(Shape::convex_polygon(triangle, colour, Stroke::NONE));
+            ("!", theme::PAPER)
+        }
+        Severity::Warning => {
+            painter.add(Shape::closed_line(triangle, Stroke::new(1.5, colour)));
+            ("!", colour)
+        }
+        Severity::Info => {
+            painter.circle_stroke(c, 6.5, Stroke::new(1.5, colour));
+            ("i", colour)
+        }
+    };
+    painter.text(
+        c + vec2(0.0, 1.0),
+        Align2::CENTER_CENTER,
+        sign,
+        FontId::proportional(11.0),
+        sign_colour,
+    );
 }
 
 /// What a kind of finding is called.
@@ -236,15 +277,19 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &Row, open: Option<&Finding>, act: &mut
     Frame::new()
         .fill(p.panel)
         .stroke(Stroke::new(1.5, p.line))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot.center(), 5.5, severity_colour(f.severity));
-                ui.label(RichText::new(&f.what).size(14.0).strong().color(text));
+                severity_mark(ui, p, f.severity);
+                ui.label(
+                    RichText::new(severity_word(f.severity))
+                        .size(11.0)
+                        .strong()
+                        .color(severity_colour(p, f.severity)),
+                );
+                ui.label(RichText::new(&f.what).size(13.0).strong().color(text));
             });
             ui.label(
                 RichText::new(format!(
@@ -257,7 +302,7 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &Row, open: Option<&Finding>, act: &mut
                         ""
                     }
                 ))
-                .size(11.5)
+                .size(11.0)
                 .color(p.muted),
             );
             ui.add_space(2.0);
@@ -295,7 +340,7 @@ fn derivation_ui(ui: &mut Ui, p: &Palette, finding: &Finding) {
     let d = why::derive(finding);
     Frame::new()
         .fill(p.bg2)
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -308,18 +353,18 @@ fn derivation_ui(ui: &mut Ui, p: &Palette, finding: &Finding) {
                 .min_row_height(16.0)
                 .show(ui, |ui| {
                     for (label, value) in &d.inputs {
-                        ui.label(RichText::new(label).size(12.0).color(p.muted));
-                        ui.label(RichText::new(value).size(12.0).color(p.ink));
+                        ui.label(RichText::new(label).size(11.0).color(p.muted));
+                        ui.label(RichText::new(value).size(11.0).color(p.ink));
                         ui.end_row();
                     }
                 });
             ui.add_space(4.0);
-            ui.label(RichText::new(&d.rule).size(12.0).color(p.ink));
+            ui.label(RichText::new(&d.rule).size(11.0).color(p.ink));
             if let Some(source) = &d.source {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(format!("Numbers from: {source}"))
-                        .size(11.5)
+                        .size(11.0)
                         .italics()
                         .color(p.muted),
                 );
