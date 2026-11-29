@@ -378,26 +378,32 @@ impl Design {
         )
     }
 
-    /// "Drill a hole": straight down into the part from `at` (mm, a point on its top face), right
-    /// through it, `diameter_mm` across, one undo step. The diameter is a named size ("hole",
-    /// "hole2" for the next) like the outline's, so "Change a size" changes it in place.
-    pub fn drill(&mut self, at: (f64, f64, f64), diameter_mm: f64) -> Result<(), String> {
-        let diameter = free_name(&self.size_names(), "hole");
+    /// "Drill a hole": straight down into the part from `at` (mm, a point on its top face),
+    /// `diameter_mm` across, right through it or `depth_mm` deep with a flat bottom, one undo
+    /// step. The diameter ("hole", "hole2" for the next) and the depth ("hole_depth", …) are
+    /// named sizes like the outline's, so "Change a size" changes them in place.
+    pub fn drill(
+        &mut self,
+        at: (f64, f64, f64),
+        diameter_mm: f64,
+        depth_mm: Option<f64>,
+    ) -> Result<(), String> {
+        let names = self.size_names();
+        let diameter = free_name(&names, "hole");
         let feature = self.free_feature_name("Hole");
-        self.run_group(
-            HOLE_LABEL,
-            &[
-                size_param(&diameter, diameter_mm, "Hole diameter"),
-                (
-                    "solid.hole",
-                    serde_json::json!({
-                        "position": [at.0, at.1, at.2],
-                        "diameter": diameter,
-                        "name": feature
-                    }),
-                ),
-            ],
-        )
+        let mut hole = serde_json::json!({
+            "position": [at.0, at.1, at.2],
+            "diameter": diameter,
+            "name": feature
+        });
+        let mut steps = vec![size_param(&diameter, diameter_mm, "Hole diameter")];
+        if let Some(mm) = depth_mm {
+            let depth = free_name(&names, "hole_depth");
+            steps.push(size_param(&depth, mm, "How deep the hole goes"));
+            hole["depth"] = Value::String(depth);
+        }
+        steps.push(("solid.hole", hole));
+        self.run_group(HOLE_LABEL, &steps)
     }
 
     /// The top of the newest shown body, where a hole is drilled from: its box seen from above
@@ -1437,7 +1443,7 @@ mod tests {
         assert!((volume(&mut d) - board).abs() < 1.0);
 
         let steps = d.session.undo.len();
-        d.drill((-100.0, 0.0, top.z), 10.0).expect("drills");
+        d.drill((-100.0, 0.0, top.z), 10.0, None).expect("drills");
         assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
         assert_eq!(d.undo_label(), Some(HOLE_LABEL));
         assert_eq!(HOLE_LABEL, crate::tools::Tool::Hole.heading());
@@ -1463,14 +1469,47 @@ mod tests {
 
         // Off the part, the kernel refuses it and nothing changes.
         let steps = d.session.undo.len();
-        assert!(d.drill((500.0, 0.0, top.z), 10.0).is_err());
+        assert!(d.drill((500.0, 0.0, top.z), 10.0, None).is_err());
         assert_eq!(d.session.undo.len(), steps);
         assert!((volume(&mut d) - through(10.0)).abs() < 1.0);
 
         // A second hole gets its own names.
-        d.drill((100.0, 0.0, top.z), 6.0).expect("drills again");
+        d.drill((100.0, 0.0, top.z), 6.0, None)
+            .expect("drills again");
         assert!(d.sizes().iter().any(|s| s.name == "hole2"));
         assert!(d.session.doc.features.iter().any(|f| f.name == "Hole 2"));
+    }
+
+    /// A hole that stops short takes out a flat-bottomed cylinder that deep, no more, as one undo
+    /// step; its depth is a named size that changes it in place.
+    #[test]
+    fn a_hole_that_stops_short_goes_that_deep_and_its_depth_stays_editable() {
+        let mut d = board();
+        let top = d.top().expect("a part");
+        let board = 300.0 * 200.0 * 18.0;
+        let steps = d.session.undo.len();
+        // An M4 screw's clearance hole, 4.5 mm, 10 mm deep.
+        d.drill((0.0, 0.0, top.z), 4.5, Some(10.0)).expect("drills");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        let blind = |depth: f64| board - std::f64::consts::PI * 2.25 * 2.25 * depth;
+        assert!(
+            (volume(&mut d) - blind(10.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        let depth = d
+            .sizes()
+            .into_iter()
+            .find(|s| s.name == "hole_depth")
+            .expect("named");
+        assert!((depth.mm - 10.0).abs() < 1e-9);
+        d.set_sizes(&[("hole_depth".into(), 15.0)])
+            .expect("changes");
+        assert!(
+            (volume(&mut d) - blind(15.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
     }
 
     /// A circle drawn away from the origin and made solid is a disc of exactly that size there;

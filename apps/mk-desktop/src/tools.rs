@@ -83,8 +83,8 @@ impl Tool {
             }
             Tool::Hole => {
                 "Click on the top of the part to place a hole (it snaps to the grid), or type \
-                 where it goes, measured from the edges as you would mark it. It goes right \
-                 through."
+                 where it goes, measured from the edges as you would mark it. Size it for a \
+                 screw, and let it go right through or stop short."
             }
             Tool::Round => {
                 "Round the edges over, as a round-over bit or sandpaper would, so they are kind \
@@ -111,10 +111,12 @@ pub enum Outcome {
     Solid { height_mm: f64 },
     /// Set these named sizes (name, mm). Only the ones that changed.
     Sizes(Vec<(String, f64)>),
-    /// Drill a hole this wide (mm) straight down from `at` (mm, on the part's top).
+    /// Drill a hole this wide (mm) straight down from `at` (mm, on the part's top), right
+    /// through, or `depth_mm` deep when it stops short.
     Hole {
         at: (f64, f64, f64),
         diameter_mm: f64,
+        depth_mm: Option<f64>,
     },
     /// Round these edges of the part over by this radius (mm).
     Round { edges: Edges, radius_mm: f64 },
@@ -159,6 +161,18 @@ pub struct TaskPanel {
     pub edges: Edges,
     /// Why the last attempt was refused, if it was (S7.5: what, why, what to do).
     pub refused: Option<String>,
+    /// A hole stops short of going through (its depth is the fourth box).
+    pub stops_short: bool,
+    /// The screw a hole was sized for, if one was picked ("M4"): it filled in the diameter.
+    pub screw: Option<&'static str>,
+}
+
+/// The screws a hole can be sized for: the metric sizes a household drawer holds.
+pub const SCREWS: [&str; 5] = ["M3", "M4", "M5", "M6", "M8"];
+
+/// The hole a screw passes through freely: ISO 273's normal fit, from SolidCraft's own table.
+pub fn screw_clearance(screw: &str) -> Option<f64> {
+    solidcraft_engine::cmd::clearance_diameter(screw, "normal")
 }
 
 /// What a hole panel says with no part to go into.
@@ -261,6 +275,8 @@ impl TaskPanel {
             top: None,
             edges: Edges::Top,
             refused: None,
+            stops_short: false,
+            screw: None,
         }
     }
 
@@ -276,7 +292,8 @@ impl TaskPanel {
     }
 
     /// "Drill a hole" into the part whose top is `top`: 5 mm (3/16 in) across, in the middle of
-    /// its top, each place measured from the left and the front edge.
+    /// its top, each place measured from the left and the front edge, right through. Its fourth
+    /// box, how deep, counts only once the hole stops short (half the part, to start).
     pub fn hole(top: Top, system: System) -> Self {
         let (w, d) = (top.max.0 - top.min.0, top.max.1 - top.min.1);
         let mut panel = Self::with_rows(
@@ -286,6 +303,7 @@ impl TaskPanel {
                 ("diameter", "Diameter", hole_default(system)),
                 ("from_left", "Distance from the left edge", w / 2.0),
                 ("from_front", "Distance from the front edge", d / 2.0),
+                ("depth", "How deep", (top.z - top.base) / 2.0),
             ],
         );
         panel.top = Some(top);
@@ -298,7 +316,7 @@ impl TaskPanel {
         let Some(top) = &self.top else {
             return;
         };
-        if self.tool != Tool::Hole || self.rows.len() != 3 {
+        if self.tool != Tool::Hole || self.rows.len() < 3 {
             return;
         }
         let inside = |v: f64, lo: f64, hi: f64| v > lo && v < hi;
@@ -318,7 +336,9 @@ impl TaskPanel {
     /// read and it is on the part: shown before it is drilled (S10.3).
     pub fn hole_preview(&self) -> Option<((f64, f64, f64), f64)> {
         match self.outcome() {
-            Ok(Outcome::Hole { at, diameter_mm }) => Some((at, diameter_mm)),
+            Ok(Outcome::Hole {
+                at, diameter_mm, ..
+            }) => Some((at, diameter_mm)),
             _ => None,
         }
     }
@@ -454,7 +474,7 @@ impl TaskPanel {
                     .map(|(row, mm)| (row.name.clone(), mm))
                     .collect(),
             )),
-            (Tool::Hole, [diameter, left, front]) => {
+            (Tool::Hole, [diameter, left, front, depth]) => {
                 let Some(top) = &self.top else {
                     return Err(NOTHING_TO_DRILL.into());
                 };
@@ -473,9 +493,19 @@ impl TaskPanel {
                 if *front >= d {
                     return Err(off("front", *front, d, "deep"));
                 }
+                let thick = top.z - top.base;
+                if self.stops_short && *depth >= thick {
+                    return Err(format!(
+                        "A hole {} deep goes through the part, which is {} thick. Choose \
+                         \"Right through\", or type a shallower depth.",
+                        system::show(*depth, self.system),
+                        system::show(thick, self.system)
+                    ));
+                }
                 Ok(Outcome::Hole {
                     at: (top.min.0 + left, top.min.1 + front, top.z),
                     diameter_mm: *diameter,
+                    depth_mm: self.stops_short.then_some(*depth),
                 })
             }
             (Tool::Hole, []) => Err(NOTHING_TO_DRILL.into()),
@@ -486,6 +516,60 @@ impl TaskPanel {
             (Tool::Round, _) => Err(NOTHING_TO_ROUND.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
+    }
+
+    /// Sizes the hole for `screw` ("M4"): its diameter becomes the hole that screw passes
+    /// through freely. The diameter stays a plain size, to change by hand.
+    pub fn size_for(&mut self, screw: &'static str) {
+        if let (Some(mm), Some(row)) = (screw_clearance(screw), self.rows.first_mut()) {
+            row.text = system::show(mm, self.system);
+            self.screw = Some(screw);
+            self.refused = None;
+        }
+    }
+
+    /// The screw the diameter is still sized for: none once it was typed over.
+    pub fn sized_for(&self) -> Option<&'static str> {
+        let screw = self.screw?;
+        let row = self.rows.first()?;
+        let now = system::read(&row.text, self.system).ok()?.kept_mm;
+        screw_clearance(screw)
+            .filter(|mm| (mm - now).abs() < 1e-6)
+            .map(|_| screw)
+    }
+
+    /// A hole's two choices: the screw it is for, and whether it goes right through.
+    fn hole_choices(&mut self, ui: &mut Ui, p: &Palette) {
+        ui.label(
+            RichText::new("Sized for a screw")
+                .size(11.0)
+                .strong()
+                .color(p.ink),
+        );
+        let current = self.sized_for();
+        ui.horizontal(|ui| {
+            for screw in SCREWS {
+                if ui.selectable_label(current == Some(screw), screw).clicked() {
+                    self.size_for(screw);
+                }
+            }
+        });
+        if let Some(screw) = current {
+            ui.label(
+                RichText::new(format!(
+                    "The hole an {screw} screw passes through freely (ISO 273, normal fit)."
+                ))
+                .size(11.0)
+                .color(p.muted),
+            );
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("How far").size(11.0).strong().color(p.ink));
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.stops_short, false, "Right through");
+            ui.selectable_value(&mut self.stops_short, true, "Stops short");
+        });
+        ui.add_space(4.0);
     }
 
     /// Draws the panel's contents into `ui`. `enter` is true when Enter was pressed this frame
@@ -514,8 +598,15 @@ impl TaskPanel {
             });
             ui.add_space(4.0);
         }
+        if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
+            self.hole_choices(ui, p);
+        }
         let system = self.system;
-        for row in &mut self.rows {
+        let hides_depth = self.tool == Tool::Hole && !self.stops_short;
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if hides_depth && i == 3 {
+                continue;
+            }
             ui.label(RichText::new(&row.label).size(11.0).strong().color(p.ink));
             let response = ui.add(
                 egui::TextEdit::singleline(&mut row.text)
@@ -870,13 +961,15 @@ mod tests {
     #[test]
     fn a_hole_panel_starts_in_the_middle_of_the_top_with_a_screw_hole() {
         let m = TaskPanel::hole(board_top(), System::Metric);
-        assert_eq!(texts(&m), ["5 mm", "150 mm", "100 mm"]);
+        assert_eq!(texts(&m), ["5 mm", "150 mm", "100 mm", "9 mm"]);
         assert_eq!(
             m.outcome(),
             Ok(Outcome::Hole {
                 at: (0.0, 0.0, 18.0),
-                diameter_mm: 5.0
-            })
+                diameter_mm: 5.0,
+                depth_mm: None
+            }),
+            "right through until it is told to stop short"
         );
         let i = TaskPanel::hole(board_top(), System::Imperial);
         assert_eq!(i.rows[0].text, system::show(4.7625, System::Imperial));
@@ -887,12 +980,48 @@ mod tests {
         );
     }
 
+    /// Picking a screw fills in the hole it passes through, from SolidCraft's ISO 273 table;
+    /// typing over the diameter forgets the screw. A hole that stops short carries its depth, and
+    /// one as deep as the part is refused, since it would go through.
+    #[test]
+    fn a_hole_is_sized_for_a_screw_and_can_stop_short() {
+        let mut m = TaskPanel::hole(board_top(), System::Metric);
+        m.size_for("M4");
+        assert_eq!(m.rows[0].text, "4.5 mm");
+        assert_eq!(m.sized_for(), Some("M4"));
+        m.size_for("M8");
+        assert_eq!(m.rows[0].text, "9 mm");
+        m.rows[0].text = "8 mm".into();
+        assert_eq!(m.sized_for(), None, "typed over: no longer the screw's");
+        assert!(SCREWS.iter().all(|s| screw_clearance(s).is_some()));
+
+        m.stops_short = true;
+        assert!(matches!(
+            m.outcome(),
+            Ok(Outcome::Hole {
+                depth_mm: Some(d),
+                ..
+            }) if (d - 9.0).abs() < 1e-9
+        ));
+        m.rows[3].text = "18 mm".into();
+        let why = m.outcome().unwrap_err();
+        assert!(
+            why.starts_with("A hole 18 mm deep goes through the part"),
+            "{why}"
+        );
+        m.stops_short = false;
+        assert!(
+            m.outcome().is_ok(),
+            "right through, the depth does not count"
+        );
+    }
+
     #[test]
     fn a_click_on_the_top_places_the_hole_measured_from_the_edges() {
         let mut m = TaskPanel::hole(board_top(), System::Metric);
         // 37 mm from the left edge and 142 mm from the front, snapped to the 10 mm grid.
         m.place((-113.0, 42.0));
-        assert_eq!(texts(&m), ["5 mm", "40 mm", "140 mm"]);
+        assert_eq!(texts(&m)[..3], ["5 mm", "40 mm", "140 mm"]);
         assert_eq!(m.hole_preview(), Some(((-110.0, 40.0, 18.0), 5.0)));
         m.place((400.0, 0.0));
         assert_eq!(
@@ -900,7 +1029,7 @@ mod tests {
             Some("That is off the part. Click on its top.")
         );
         assert_eq!(
-            texts(&m),
+            texts(&m)[..3],
             ["5 mm", "40 mm", "140 mm"],
             "a click off the part moves nothing"
         );

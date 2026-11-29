@@ -1239,7 +1239,11 @@ impl MakerApp {
             } => design.draw_outline(centre, width_mm, depth_mm),
             tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
-            tools::Outcome::Hole { at, diameter_mm } => design.drill(at, diameter_mm),
+            tools::Outcome::Hole {
+                at,
+                diameter_mm,
+                depth_mm,
+            } => design.drill(at, diameter_mm, depth_mm),
             tools::Outcome::Round { edges, radius_mm } => design.round_over(edges, radius_mm),
             tools::Outcome::Circle {
                 centre,
@@ -1821,7 +1825,7 @@ mod tests {
         let on_top = design.on_screen(view, (-113.0, 42.0, 18.0)).expect("seen");
         play(&design, &mut task, view, click(on_top), hole_click);
         let texts: Vec<&str> = task.rows.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(texts, ["5 mm", "40 mm", "140 mm"]);
+        assert_eq!(texts, ["5 mm", "40 mm", "140 mm", "9 mm"]);
         assert_eq!(task.refused, None);
 
         let off = design.on_screen(view, (200.0, 0.0, 18.0)).expect("seen");
