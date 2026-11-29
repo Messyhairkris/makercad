@@ -346,7 +346,7 @@ impl MakerApp {
             if let Some(design) = app.design.as_mut() {
                 let mut steps = Vec::new();
                 if app.launch.journey >= 1 {
-                    steps.push(design.draw_outline(w, d));
+                    steps.push(design.draw_outline((0.0, 0.0), w, d));
                 }
                 if app.launch.journey >= 2 {
                     steps.push(design.make_solid(h));
@@ -1125,8 +1125,19 @@ impl MakerApp {
             .show(ui, |ui| {
                 if env == Env::Design {
                     let rect = ui.max_rect();
+                    // While the outline panel is open, a drag on the view draws it.
+                    let drawing = self
+                        .task
+                        .as_ref()
+                        .is_some_and(|t| t.tool == tools::Tool::Outline);
                     if let Some(design) = self.design.as_mut() {
-                        design.show(ui, render_state.as_ref(), &p);
+                        let view = design.show(ui, render_state.as_ref(), &p, drawing);
+                        if let Some(task) = self.task.as_mut().filter(|_| drawing) {
+                            outline_drag(design, task, &view);
+                            tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
+                                design.on_screen(view.rect, q)
+                            });
+                        }
                     }
                     if let Some(task) = self.task.as_mut() {
                         outcome = tools::show_over(&ctx, rect, task, &p, enter);
@@ -1143,7 +1154,12 @@ impl MakerApp {
                     ui.painter().text(
                         rect.left_bottom() + vec2(12.0, -10.0),
                         Align2::LEFT_BOTTOM,
-                        "drag: turn \u{b7} right-drag: move \u{b7} scroll: zoom \u{b7} double-click: fit",
+                        if drawing {
+                            "drag: draw the outline \u{b7} right-drag: move \u{b7} scroll: zoom"
+                        } else {
+                            "drag: turn \u{b7} right-drag: move \u{b7} scroll: zoom \u{b7} \
+                             double-click: fit"
+                        },
                         egui::FontId::proportional(11.0),
                         p.muted,
                     );
@@ -1172,9 +1188,11 @@ impl MakerApp {
         };
         let result = match outcome {
             tools::Outcome::Cancel => Ok(()),
-            tools::Outcome::Outline { width_mm, depth_mm } => {
-                design.draw_outline(width_mm, depth_mm)
-            }
+            tools::Outcome::Outline {
+                centre,
+                width_mm,
+                depth_mm,
+            } => design.draw_outline(centre, width_mm, depth_mm),
             tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
         };
@@ -1229,7 +1247,28 @@ impl MakerApp {
     }
 }
 
-/// Writes an egui image as a PNG.
+/// A drag on the view while the outline panel is open: from where the press landed on the bench
+/// top to where the pointer is now, it sets the panel's place and sizes (snapped, S3.12). A press
+/// that misses the bench (the view looking along it, or above the horizon) draws nothing.
+fn outline_drag(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
+    let primary = egui::PointerButton::Primary;
+    if view.drag_started_by(primary) {
+        let origin = view.ctx.input(|i| i.pointer.press_origin());
+        task.drag_from = origin.and_then(|at| design.on_bench(view.rect, at));
+    }
+    if view.dragged_by(primary) {
+        let now = view
+            .interact_pointer_pos()
+            .and_then(|at| design.on_bench(view.rect, at));
+        if let (Some(a), Some(b)) = (task.drag_from, now) {
+            task.drag(a, b);
+        }
+    }
+    if view.drag_stopped() {
+        task.drag_from = None;
+    }
+}
+
 /// When a project file was last saved, for the opening screen ("saved today").
 fn saved_when(modified: Option<std::time::SystemTime>, now: std::time::SystemTime) -> String {
     match modified.and_then(|m| now.duration_since(m).ok()) {
@@ -1242,6 +1281,7 @@ fn saved_when(modified: Option<std::time::SystemTime>, now: std::time::SystemTim
     }
 }
 
+/// Writes an egui image as a PNG.
 fn save_png(image: &egui::ColorImage, path: &std::path::Path) -> Result<(), String> {
     let [w, h] = image.size;
     let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();

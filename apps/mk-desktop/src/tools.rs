@@ -1,9 +1,10 @@
 //! The first modelling tools, as task panels (doc 19: S2.4, register P3), each the real command a
 //! step of the strip names (S10.5: the journey *is* the first use of each tool).
 //!
-//! * **Draw the outline**: a rectangle on the bench top, centred on the origin, from a width and a
-//!   depth. It runs SolidCraft's own sketch commands, as one undo step (S10.13), with its sides
-//!   driven by named sizes.
+//! * **Draw the outline**: a rectangle on the bench top, dragged on the grid (snapped to it) or
+//!   typed as a width and a depth around the origin. A dashed preview shows it before it is drawn.
+//!   It runs SolidCraft's own sketch commands, as one undo step (S10.13), with its sides driven by
+//!   named sizes.
 //! * **Make it solid**: pulls the outline up by a height (`solid.extrude`), one undo step.
 //! * **Change a size**: every named size of the design, changed in place with the same effect
 //!   (S10.4: an answer stays editable at any time), all at once, one undo step.
@@ -58,8 +59,8 @@ impl Tool {
     fn lead(self) -> &'static str {
         match self {
             Tool::Outline => {
-                "A rectangle on the bench top, centred where the axes meet. Type the sizes any \
-                 way you like; Enter keeps each one."
+                "Drag on the grid to draw a rectangle (it snaps to the grid), or type the sizes \
+                 any way you like. Enter keeps each one; right-drag moves the view."
             }
             Tool::Solid => {
                 "Pull the outline up to make a part as thick as this. A board's thickness is a \
@@ -76,8 +77,12 @@ impl Tool {
 /// What the task panel asks the shell to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    /// Draw a rectangle this wide and deep (mm), centred on the origin of the bench top.
-    Outline { width_mm: f64, depth_mm: f64 },
+    /// Draw a rectangle this wide and deep (mm), centred on `centre` (mm) on the bench top.
+    Outline {
+        centre: (f64, f64),
+        width_mm: f64,
+        depth_mm: f64,
+    },
     /// Pull the outline up by this much (mm).
     Solid { height_mm: f64 },
     /// Set these named sizes (name, mm). Only the ones that changed.
@@ -108,8 +113,43 @@ pub struct TaskPanel {
     pub system: System,
     /// The size boxes, in order.
     pub rows: Vec<Row>,
+    /// Where the outline's middle is, on the bench top (mm): the origin, or where it was dragged.
+    pub centre: (f64, f64),
+    /// Where a drag on the view began, on the bench top (mm), while it lasts.
+    pub drag_from: Option<(f64, f64)>,
     /// Why the last attempt was refused, if it was (S7.5: what, why, what to do).
     pub refused: Option<String>,
+}
+
+/// The grid a dragged outline snaps to (S3.12's graph paper): 10 mm, or a quarter inch.
+pub fn grid_mm(system: System) -> f64 {
+    match system {
+        System::Metric => 10.0,
+        System::Imperial => 6.35,
+    }
+}
+
+/// `v` to the nearest multiple of `step`.
+pub fn snap(v: f64, step: f64) -> f64 {
+    (v / step).round() * step
+}
+
+/// The rectangle a drag from `a` to `b` (mm on the bench top) draws, its corners snapped to
+/// `step`: its middle, width and depth, never smaller than one step either way.
+pub fn dragged(a: (f64, f64), b: (f64, f64), step: f64) -> ((f64, f64), f64, f64) {
+    let (x0, y0) = (snap(a.0, step), snap(a.1, step));
+    let (mut x1, mut y1) = (snap(b.0, step), snap(b.1, step));
+    if (x1 - x0).abs() < step {
+        x1 = x0 + step;
+    }
+    if (y1 - y0).abs() < step {
+        y1 = y0 + step;
+    }
+    (
+        ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+        (x1 - x0).abs(),
+        (y1 - y0).abs(),
+    )
 }
 
 /// The answers a panel starts with: a board you could hold, in the project's own units.
@@ -136,7 +176,37 @@ impl TaskPanel {
                     was_mm: *mm,
                 })
                 .collect(),
+            centre: (0.0, 0.0),
+            drag_from: None,
             refused: None,
+        }
+    }
+
+    /// A drag on the view from `a` to `b` (mm on the bench top) sets the outline's place and
+    /// sizes, snapped to the project's grid, written in its system.
+    pub fn drag(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if self.tool != Tool::Outline || self.rows.len() != 2 {
+            return;
+        }
+        let (centre, w, d) = dragged(a, b, grid_mm(self.system));
+        self.centre = centre;
+        for (row, mm) in self.rows.iter_mut().zip([w, d]) {
+            row.text = system::show(mm, self.system);
+        }
+        self.refused = None;
+    }
+
+    /// The outline the panel would draw now (its middle, width and depth, mm), when its boxes
+    /// read: shown on the bench before it is drawn, so the answer has a visible consequence at
+    /// once (S10.3).
+    pub fn preview(&self) -> Option<((f64, f64), f64, f64)> {
+        match self.outcome() {
+            Ok(Outcome::Outline {
+                centre,
+                width_mm,
+                depth_mm,
+            }) => Some((centre, width_mm, depth_mm)),
+            _ => None,
         }
     }
 
@@ -198,6 +268,7 @@ impl TaskPanel {
         let mm: Vec<f64> = self.rows.iter().map(read).collect::<Result<_, _>>()?;
         match (self.tool, mm.as_slice()) {
             (Tool::Outline, [w, d]) => Ok(Outcome::Outline {
+                centre: self.centre,
                 width_mm: *w,
                 depth_mm: *d,
             }),
@@ -295,6 +366,51 @@ pub fn frame(p: &Palette) -> Frame {
 /// The panel's width.
 pub const WIDTH: f32 = 300.0;
 
+/// Paints the outline `panel` would draw, before it is drawn (S10.3: an answer has a visible
+/// consequence at once): a dashed ink rectangle on the bench top, its width written beside one
+/// edge and its depth beside the next, in the project's system. `to_screen` places a bench point
+/// (mm) in the view; nothing is painted while any corner is out of sight.
+pub fn paint_preview(
+    painter: &egui::Painter,
+    panel: &TaskPanel,
+    p: &Palette,
+    to_screen: impl Fn((f64, f64)) -> Option<egui::Pos2>,
+) {
+    let Some(((cx, cy), w, d)) = panel.preview() else {
+        return;
+    };
+    let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
+    let Some(c) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        .map(&to_screen)
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let mut ring = c.clone();
+    ring.push(c[0]);
+    painter.extend(egui::Shape::dashed_line(
+        &ring,
+        Stroke::new(theme::line::EDGE, p.ink),
+        8.0,
+        5.0,
+    ));
+    let middle = c.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2()) / 4.0;
+    let font = egui::FontId::monospace(theme::size::LABEL);
+    for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
+        let mid = a + (b - a) / 2.0;
+        let out = (mid.to_vec2() - middle).normalized() * 16.0;
+        let galley = painter.layout_no_wrap(system::show(mm, panel.system), font.clone(), p.ink);
+        let at = egui::Rect::from_center_size(mid + out, galley.size());
+        painter.rect_filled(
+            at.expand(3.0),
+            CornerRadius::same(theme::radius::SMALL),
+            p.panel,
+        );
+        painter.galley(at.min, galley, p.ink);
+    }
+}
+
 /// Shows `panel` in a fixed area at the top left of `canvas` (attached to the ribbon above it,
 /// S2.4). Returns what to do, if anything.
 pub fn show_over(
@@ -349,10 +465,46 @@ mod tests {
         assert_eq!(
             m.outcome(),
             Ok(Outcome::Outline {
+                centre: (0.0, 0.0),
                 width_mm: 300.0,
                 depth_mm: 200.0
             })
         );
+    }
+
+    /// The worked examples of a drag: corners snap to the 10 mm grid, either direction works, and
+    /// a drag shorter than one square still draws one square.
+    #[test]
+    fn a_drag_draws_the_rectangle_between_its_snapped_corners() {
+        for (a, b, want) in [
+            ((-3.0, 4.0), (148.0, 101.0), ((75.0, 50.0), 150.0, 100.0)),
+            ((100.0, 100.0), (-52.0, 38.0), ((25.0, 70.0), 150.0, 60.0)),
+            ((0.0, 0.0), (2.0, -3.0), ((5.0, 5.0), 10.0, 10.0)),
+        ] {
+            assert_eq!(dragged(a, b, 10.0), want, "{a:?} to {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_drag_fills_in_the_sizes_and_the_place() {
+        let mut m = TaskPanel::new(Tool::Outline, System::Metric);
+        m.refused = Some("an earlier refusal".into());
+        m.drag((-3.0, 4.0), (148.0, 101.0));
+        assert_eq!(texts(&m), ["150 mm", "100 mm"]);
+        assert_eq!(m.preview(), Some(((75.0, 50.0), 150.0, 100.0)));
+        assert_eq!(m.refused, None, "the drag is a new answer");
+        // An imperial project snaps to the quarter inch: 4 in by 2 in.
+        let mut i = TaskPanel::new(Tool::Outline, System::Imperial);
+        i.drag((0.0, 0.0), (100.0, 50.0));
+        let Some((_, w, d)) = i.preview() else {
+            panic!("reads")
+        };
+        assert!((w - 101.6).abs() < 0.2 && (d - 50.8).abs() < 0.2, "{w} {d}");
+        // Only the outline is drawn by dragging.
+        let mut s = TaskPanel::new(Tool::Solid, System::Metric);
+        s.drag((0.0, 0.0), (100.0, 50.0));
+        assert_eq!(texts(&s), ["18 mm"]);
+        assert_eq!(s.preview(), None);
     }
 
     #[test]
@@ -363,6 +515,7 @@ mod tests {
         assert_eq!(
             m.outcome(),
             Ok(Outcome::Outline {
+                centre: (0.0, 0.0),
                 width_mm: 304.8,
                 depth_mm: 150.0
             })

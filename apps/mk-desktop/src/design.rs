@@ -279,10 +279,15 @@ impl Design {
     }
 
     /// "Draw the outline": a `width_mm` by `depth_mm` rectangle on the XY plane (the bench top),
-    /// centred on the origin, as SolidCraft's own sketch commands, one undo step. Its two sides
+    /// centred on `centre` (mm), as SolidCraft's own sketch commands, one undo step. Its two sides
     /// are driven by named sizes ("width", "depth"; "width2" for a second outline), so they can
     /// be changed later in place ([`Design::set_sizes`], doc 19 S10.4).
-    pub fn draw_outline(&mut self, width_mm: f64, depth_mm: f64) -> Result<(), String> {
+    pub fn draw_outline(
+        &mut self,
+        centre: (f64, f64),
+        width_mm: f64,
+        depth_mm: f64,
+    ) -> Result<(), String> {
         let taken = self.size_names();
         let width = free_name(&taken, "width");
         let depth = free_name(&taken, "depth");
@@ -314,7 +319,10 @@ impl Design {
                 ),
                 (
                     "sketch.rectangle.two_point",
-                    serde_json::json!({"p0": [-hw, -hd], "p1": [hw, hd]}),
+                    serde_json::json!({
+                        "p0": [centre.0 - hw, centre.1 - hd],
+                        "p1": [centre.0 + hw, centre.1 + hd]
+                    }),
                 ),
                 // The rectangle's first side runs left to right, its second front to back.
                 (
@@ -497,15 +505,18 @@ impl Design {
     }
 
     /// The view: takes the space left in `ui`, handles orbit, pan and zoom, and draws the model.
+    /// With `draws`, a primary drag belongs to the open tool (it draws on the bench top) instead
+    /// of turning the view; moving and zooming still work. Returns the view's response.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         render_state: Option<&egui_wgpu::RenderState>,
         palette: &Palette,
-    ) {
+        draws: bool,
+    ) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let mut moving = std::mem::take(&mut self.turning);
-        if response.dragged_by(PointerButton::Primary) {
+        if response.dragged_by(PointerButton::Primary) && !draws {
             let d = response.drag_delta();
             self.camera.orbit(f64::from(d.x), f64::from(d.y));
             moving = true;
@@ -609,6 +620,35 @@ impl Design {
                 palette.ink,
             );
         }
+        response
+    }
+
+    /// Where a point of the view (`at`, inside `rect`) lands on the bench top: the design's XY
+    /// plane at z = 0, where outlines are drawn. `None` when the view looks along the plane or
+    /// away from it.
+    pub fn on_bench(&self, rect: Rect, at: egui::Pos2) -> Option<(f64, f64)> {
+        let (o, d) = self.camera.ray(
+            f64::from(at.x - rect.min.x),
+            f64::from(at.y - rect.min.y),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        if d.z.abs() < 1e-9 {
+            return None;
+        }
+        let t = -o.z / d.z;
+        (t > 0.0).then_some((o.x + d.x * t, o.y + d.y * t))
+    }
+
+    /// Where a point of the bench top (mm) shows in the view `rect`, if it is in front.
+    pub fn on_screen(&self, rect: Rect, p: (f64, f64)) -> Option<egui::Pos2> {
+        let (x, y, _) = self.camera.to_screen(
+            Vec3::new(p.0, p.1, 0.0),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+            1.0e5,
+        )?;
+        Some(pos2(rect.min.x + x as f32, rect.min.y + y as f32))
     }
 
     /// The design, its stage and Sancho as one scene, and the box around all of it.
@@ -975,7 +1015,8 @@ mod tests {
         assert!(!d.has_outline() && !d.has_body());
         let before = d.session.undo.len();
 
-        d.draw_outline(300.0, 200.0).expect("the outline draws");
+        d.draw_outline((0.0, 0.0), 300.0, 200.0)
+            .expect("the outline draws");
         assert!(
             d.has_outline() && !d.has_body(),
             "an outline is not yet a part"
@@ -1009,7 +1050,7 @@ mod tests {
     #[test]
     fn the_sizes_are_named_listed_and_changed_in_place() {
         let mut d = blank();
-        d.draw_outline(300.0, 200.0).expect("draws");
+        d.draw_outline((0.0, 0.0), 300.0, 200.0).expect("draws");
         d.make_solid(18.0).expect("pulls up");
         let sizes = d.sizes();
         let named: Vec<(&str, f64)> = sizes.iter().map(|s| (s.name.as_str(), s.mm)).collect();
@@ -1037,11 +1078,46 @@ mod tests {
         );
     }
 
+    /// Dragging on the view lands where the eye sees it: a bench point shown on screen reads back
+    /// as the same point.
+    #[test]
+    fn a_point_on_the_bench_and_on_the_screen_are_the_same_point() {
+        let d = blank();
+        let rect = Rect::from_min_size(pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
+        for p in [(0.0, 0.0), (50.0, -30.0), (-120.0, 75.0)] {
+            let seen = d.on_screen(rect, p).expect("in front of the camera");
+            let (x, y) = d
+                .on_bench(rect, seen)
+                .expect("the view looks down at the bench");
+            assert!(
+                (x - p.0).abs() < 0.5 && (y - p.1).abs() < 0.5,
+                "{p:?} came back as {x}, {y}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outline_drawn_away_from_the_origin_stays_there() {
+        let mut d = blank();
+        d.draw_outline((200.0, -50.0), 100.0, 60.0).expect("draws");
+        d.make_solid(10.0).expect("pulls up");
+        let (min, max) = design_box(&d.session).expect("a body");
+        assert!(
+            (min.x - 150.0).abs() < 1e-6 && (max.x - 250.0).abs() < 1e-6,
+            "{min:?} {max:?}"
+        );
+        assert!(
+            (min.y + 80.0).abs() < 1e-6 && (max.y + 20.0).abs() < 1e-6,
+            "{min:?} {max:?}"
+        );
+    }
+
     #[test]
     fn a_second_outline_gets_its_own_names() {
         let mut d = blank();
-        d.draw_outline(100.0, 50.0).expect("draws");
-        d.draw_outline(40.0, 30.0).expect("draws again");
+        d.draw_outline((0.0, 0.0), 100.0, 50.0).expect("draws");
+        d.draw_outline((200.0, 0.0), 40.0, 30.0)
+            .expect("draws again");
         let names: Vec<String> = d.sizes().into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["width", "depth", "width2", "depth2"]);
         assert_eq!(free_name(&["a".into(), "a2".into()], "a"), "a3");
@@ -1051,7 +1127,7 @@ mod tests {
     #[test]
     fn a_failing_group_leaves_the_design_and_its_history_as_they_were() {
         let mut d = blank();
-        d.draw_outline(120.0, 80.0).expect("draws");
+        d.draw_outline((0.0, 0.0), 120.0, 80.0).expect("draws");
         let (undo, features) = (d.session.undo.len(), d.session.doc.features.len());
         let refused = d.run_group(
             "Broken",

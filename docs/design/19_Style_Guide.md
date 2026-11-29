@@ -517,12 +517,17 @@ evidence):
 - Answers stay editable in place (S10.4): the outline's width and depth and the height are named
   sizes; "Change a size" (search, or a done stage in the rail) changes any of them at once, one
   undo step.
+- The outline can be drawn with the mouse: while its panel is open, a drag on the bench draws
+  the rectangle, its corners snapped to the mat's 10 mm lines (a quarter inch in an imperial
+  project), and fills in the width and depth; a dashed preview with its sizes shows the answer
+  before Enter (S10.3). Right-drag still moves the view.
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: drawing the outline with the mouse on the canvas, other
-   shapes (circle, from points), other planes, holes, rounding over. Each one is opened by a
-   step or by command search, never only from a menu.
+1. **More of the modelling tools**: other shapes (circle, from points), other planes, holes,
+   rounding over. Each one is opened by a step or by command search, never only from a menu.
+   The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
+   inch.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
    screen of nine questions; it should become the task panel and the strip, each question asked
    at its moment with a default that Enter accepts.

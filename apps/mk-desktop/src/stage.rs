@@ -169,8 +169,13 @@ impl Stage {
             width: if major { 1.5 } else { 1.0 },
             on_top: false,
         };
-        // From the mat's middle outward, so the 50 mm lines fall on round positions from there.
-        let (cx, cy) = (((x0 + x1) * 0.5).round(), ((y0 + y1) * 0.5).round());
+        // From the mat's middle outward, that middle taken to a 50 mm line of the design's own
+        // origin: every line is a whole number of 10 mm from it, so an outline dragged on the
+        // mat snaps to lines you can see (`tools::grid_mm`).
+        let (cx, cy) = (
+            ((x0 + x1) * 0.5 / 50.0).round() * 50.0,
+            ((y0 + y1) * 0.5 / 50.0).round() * 50.0,
+        );
         let steps = |lo: f64, hi: f64, c: f64| {
             let below = ((c - lo) / 10.0).floor() as i64;
             let above = ((hi - c) / 10.0).floor() as i64;
@@ -327,6 +332,14 @@ mod tests {
             .iter()
             .flat_map(|l| &l.points)
             .all(|p| p.x > top_min.x && p.x < top_max.x && p.z > top_max.z));
+        // On the design's own 10 mm grid, the bolder ones every 50 mm from its origin.
+        let on = |v: f64, step: f64| (v / step - (v / step).round()).abs() < 1e-9;
+        for l in &lines {
+            let (a, b) = (l.points[0], l.points[1]);
+            let across = if (a.x - b.x).abs() < 1e-9 { a.x } else { a.y };
+            assert!(on(across, 10.0), "a line at {across}");
+            assert_eq!(l.width > 1.0, on(across, 50.0), "a line at {across}");
+        }
     }
 
     #[test]

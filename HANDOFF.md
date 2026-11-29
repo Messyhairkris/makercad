@@ -25,6 +25,8 @@ and Direct, the view bar and the title block; the left toolbox is gone. **Work g
 finished program with Kris checking in remotely.** Next is the modelling tools, built the guide's
 way: each tool is what a step of the strip runs (S10.5), so "Draw the outline" opens the real sketch
 tool. The section "Where the program stands against this guide" at the end of doc 19 is the order.
+Built so far (2026-11-29): "Draw the outline" (typed, or dragged on the bench and snapped to the
+mat, with a dashed preview), "Make it solid", and "Change a size"; each is one undo step.
 
 ## What to do first
 
