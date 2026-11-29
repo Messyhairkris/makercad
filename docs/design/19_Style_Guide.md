@@ -540,8 +540,9 @@ evidence):
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: shapes from points, other planes. (Holes that stop short,
-   holes sized for a screw and picking single edges to round are done.) Each one is opened by a step or by command search, never only from a menu.
+1. **More of the modelling tools**: shapes from points, sketches on side faces. (Holes that
+   stop short, holes sized for a screw, picking single edges to round, and drawing on a part's
+   top to add onto it or cut a pocket are done.) Each one is opened by a step or by command search, never only from a menu.
    The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
    inch.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate

@@ -16,7 +16,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::{edge_segments, Edges, PickedEdge, Size, Top};
+use crate::design::{edge_segments, Edges, PickedEdge, Pull, Size, Top};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -174,6 +174,10 @@ pub struct TaskPanel {
     pub picked: Vec<PickedEdge>,
     /// The edge under the pointer, which a click would pick.
     pub hover: Option<PickedEdge>,
+    /// The level an outline or circle is drawn on (mm up): 0 the bench, or the part's top.
+    pub level: f64,
+    /// What "Make it solid" makes of the outline.
+    pub pull: Pull,
 }
 
 /// What a round-over panel set to "The ones I click" says before any edge is clicked.
@@ -292,7 +296,52 @@ impl TaskPanel {
             screw: None,
             picked: Vec::new(),
             hover: None,
+            level: 0.0,
+            pull: Pull::NewPart,
         }
+    }
+
+    /// The part to draw on or make solid against, when there is one: "Draw on" and "Make it"
+    /// then offer it. A new outline starts on the bench, so a person never draws on a part by
+    /// surprise; "Make it solid" starts from adding onto the part when the outline is on it.
+    pub fn with_part(mut self, top: Option<Top>, outline_z: f64) -> Self {
+        if self.tool == Tool::Solid && top.is_some() && outline_z > 1e-9 {
+            self.pull = Pull::AddOn;
+        }
+        self.top = top;
+        self
+    }
+
+    /// The outline is to go on the part's top rather than the bench.
+    pub fn on_part(&self) -> bool {
+        self.level > 1e-9
+    }
+
+    /// Whether "Draw on" and "Make it" have a part to offer.
+    fn offers_part(&self) -> bool {
+        self.top.is_some() && matches!(self.tool, Tool::Outline | Tool::Circle | Tool::Solid)
+    }
+
+    /// "Draw on" (outline, circle) or "Make it" (solid): the choices a part opens.
+    fn part_choices(&mut self, ui: &mut Ui, p: &Palette) {
+        let Some(top_z) = self.top.as_ref().map(|t| t.z) else {
+            return;
+        };
+        if self.tool == Tool::Solid {
+            ui.label(RichText::new("Make it").size(11.0).strong().color(p.ink));
+            ui.horizontal_wrapped(|ui| {
+                for pull in Pull::ALL {
+                    ui.selectable_value(&mut self.pull, pull, pull.words());
+                }
+            });
+        } else {
+            ui.label(RichText::new("Draw on").size(11.0).strong().color(p.ink));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.level, 0.0, "The bench");
+                ui.selectable_value(&mut self.level, top_z, "The part's top");
+            });
+        }
+        ui.add_space(4.0);
     }
 
     /// Whether a click on the part picks an edge: a round-over set to "The ones I click".
@@ -647,13 +696,22 @@ impl TaskPanel {
         if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
             self.hole_choices(ui, p);
         }
+        if self.offers_part() {
+            self.part_choices(ui, p);
+        }
         let system = self.system;
         let hides_depth = self.tool == Tool::Hole && !self.stops_short;
+        let pocket = self.tool == Tool::Solid && self.pull == Pull::CutIn;
         for (i, row) in self.rows.iter_mut().enumerate() {
             if hides_depth && i == 3 {
                 continue;
             }
-            ui.label(RichText::new(&row.label).size(11.0).strong().color(p.ink));
+            let label = if pocket {
+                "How deep the pocket goes"
+            } else {
+                &row.label
+            };
+            ui.label(RichText::new(label).size(11.0).strong().color(p.ink));
             let response = ui.add(
                 egui::TextEdit::singleline(&mut row.text)
                     .desired_width(ui.available_width())
@@ -765,7 +823,7 @@ pub fn paint_preview(
     if let Some(((cx, cy), w, d)) = panel.preview() {
         let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
         let Some(c) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-            .map(|(x, y)| to_screen((x, y, 0.0)))
+            .map(|(x, y)| to_screen((x, y, panel.level)))
             .into_iter()
             .collect::<Option<Vec<_>>>()
         else {
@@ -785,14 +843,14 @@ pub fn paint_preview(
         let Some(ring) = (0..=64)
             .map(|k| {
                 let a = std::f64::consts::TAU * f64::from(k) / 64.0;
-                to_screen((x + r * a.cos(), y + r * a.sin(), 0.0))
+                to_screen((x + r * a.cos(), y + r * a.sin(), panel.level))
             })
             .collect::<Option<Vec<_>>>()
         else {
             return;
         };
         dashed(&ring);
-        if let Some(rim) = to_screen((x + r, y, 0.0)) {
+        if let Some(rim) = to_screen((x + r, y, panel.level)) {
             label(rim + vec2(44.0, 0.0), across, " across");
         }
     }
@@ -1051,6 +1109,25 @@ mod tests {
             Err(NOTHING_TO_DRILL.to_string()),
             "no part, nothing to ask"
         );
+    }
+
+    /// With a part, a new outline still starts on the bench (never on the part by surprise), and
+    /// "Make it solid" starts from adding onto the part only when the outline is on it.
+    #[test]
+    fn a_part_opens_drawing_on_it_and_adding_to_it() {
+        let o = TaskPanel::new(Tool::Outline, System::Metric).with_part(Some(board_top()), 0.0);
+        assert!(!o.on_part(), "the bench first");
+        assert!(o.offers_part());
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), 0.0);
+        assert_eq!(
+            s.pull,
+            Pull::NewPart,
+            "an outline on the bench is a new part"
+        );
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), 18.0);
+        assert_eq!(s.pull, Pull::AddOn, "an outline on the part adds onto it");
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(None, 0.0);
+        assert!(!s.offers_part(), "no part, nothing to offer");
     }
 
     /// "The ones I click": nothing picked is refused with what to do; a click picks an edge, a

@@ -578,7 +578,13 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
-                        _ => Some(tools::TaskPanel::new(tool, system)),
+                        tools::Tool::Outline | tools::Tool::Circle | tools::Tool::Solid => {
+                            let top = design.top();
+                            Some(
+                                tools::TaskPanel::new(tool, system)
+                                    .with_part(top, design.outline_z()),
+                            )
+                        }
                     };
                     match panel {
                         Some(panel) => {
@@ -1238,14 +1244,19 @@ impl MakerApp {
             self.task = None;
             return;
         };
+        // Where the outline goes and what "Make it solid" makes: the panel's own choices.
+        let (level, pull) = self
+            .task
+            .as_ref()
+            .map_or((0.0, design::Pull::NewPart), |t| (t.level, t.pull));
         let result = match outcome {
             tools::Outcome::Cancel => Ok(()),
             tools::Outcome::Outline {
                 centre,
                 width_mm,
                 depth_mm,
-            } => design.draw_outline(centre, width_mm, depth_mm),
-            tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
+            } => design.draw_outline_at(centre, width_mm, depth_mm, level),
+            tools::Outcome::Solid { height_mm } => design.make_solid_as(height_mm, pull),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
             tools::Outcome::Hole {
                 at,
@@ -1260,7 +1271,7 @@ impl MakerApp {
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,
-            } => design.draw_circle(centre, diameter_mm),
+            } => design.draw_circle_at(centre, diameter_mm, level),
         };
         match result {
             Ok(()) => self.task = None,
@@ -1318,14 +1329,16 @@ impl MakerApp {
 /// that misses the bench (the view looking along it, or above the horizon) draws nothing.
 fn outline_drag(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
     let primary = egui::PointerButton::Primary;
+    // On the bench, or on the part's top when the panel draws there.
+    let level = task.level;
     if view.drag_started_by(primary) {
         let origin = view.ctx.input(|i| i.pointer.press_origin());
-        task.drag_from = origin.and_then(|at| design.on_bench(view.rect, at));
+        task.drag_from = origin.and_then(|at| design.on_plane(view.rect, at, level));
     }
     if view.dragged_by(primary) {
         let now = view
             .interact_pointer_pos()
-            .and_then(|at| design.on_bench(view.rect, at));
+            .and_then(|at| design.on_plane(view.rect, at, level));
         if let (Some(a), Some(b)) = (task.drag_from, now) {
             task.drag(a, b);
         }

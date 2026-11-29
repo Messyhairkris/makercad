@@ -99,6 +99,8 @@ pub struct Design {
     glide_to: Option<Camera>,
     /// The turn toward a view the person asked for, in progress (SolidCraft's eased camera move).
     glide: Option<CameraAnim>,
+    /// How high the last outline was drawn (mm).
+    outline_z: f64,
 }
 
 /// How long the view must stay still before it is drawn with smooth edges.
@@ -181,6 +183,7 @@ impl Design {
             last_move: None,
             glide_to: None,
             glide: None,
+            outline_z: 0.0,
         };
         design.home_view();
         Ok(design)
@@ -296,20 +299,30 @@ impl Design {
         width_mm: f64,
         depth_mm: f64,
     ) -> Result<(), String> {
+        self.draw_outline_at(centre, width_mm, depth_mm, 0.0)
+    }
+
+    /// [`Design::draw_outline`] on the level plane `z` mm up: 0 is the bench top, a part's top
+    /// height draws on that part (Fusion's sketch on a face, kept level with the bench so the
+    /// drawing reads in the same left/right and front/back).
+    pub fn draw_outline_at(
+        &mut self,
+        centre: (f64, f64),
+        width_mm: f64,
+        depth_mm: f64,
+        z: f64,
+    ) -> Result<(), String> {
         let taken = self.size_names();
         let width = free_name(&taken, "width");
         let depth = free_name(&taken, "depth");
         let sketch = self.free_feature_name("Outline");
         let (hw, hd) = (width_mm / 2.0, depth_mm / 2.0);
-        self.run_group(
+        let done = self.run_group(
             crate::journey::OUTLINE_VERB,
             &[
                 size_param(&width, width_mm, "Width (left to right)"),
                 size_param(&depth, depth_mm, "Depth (front to back)"),
-                (
-                    "sketch.create",
-                    serde_json::json!({"plane": "XY", "name": sketch}),
-                ),
+                ("sketch.create", sketch_plane(&sketch, z)),
                 (
                     "sketch.rectangle.two_point",
                     serde_json::json!({
@@ -328,23 +341,34 @@ impl Design {
                 ),
                 ("sketch.finish", serde_json::json!({})),
             ],
-        )
+        );
+        if done.is_ok() {
+            self.outline_z = z;
+        }
+        done
     }
 
     /// "Draw a circle": a round outline `diameter_mm` across on the bench top, centred on
     /// `centre` (mm), one undo step; its diameter a named size ("diameter", "diameter2"), so it
     /// can be changed later in place. "Make it solid" pulls it up like any outline.
     pub fn draw_circle(&mut self, centre: (f64, f64), diameter_mm: f64) -> Result<(), String> {
+        self.draw_circle_at(centre, diameter_mm, 0.0)
+    }
+
+    /// [`Design::draw_circle`] on the level plane `z` mm up (0 the bench, or a part's top).
+    pub fn draw_circle_at(
+        &mut self,
+        centre: (f64, f64),
+        diameter_mm: f64,
+        z: f64,
+    ) -> Result<(), String> {
         let diameter = free_name(&self.size_names(), "diameter");
         let sketch = self.free_feature_name("Circle");
-        self.run_group(
+        let done = self.run_group(
             CIRCLE_LABEL,
             &[
                 size_param(&diameter, diameter_mm, "Diameter (across)"),
-                (
-                    "sketch.create",
-                    serde_json::json!({"plane": "XY", "name": sketch}),
-                ),
+                ("sketch.create", sketch_plane(&sketch, z)),
                 (
                     "sketch.circle.center",
                     serde_json::json!({
@@ -359,22 +383,46 @@ impl Design {
                 ),
                 ("sketch.finish", serde_json::json!({})),
             ],
-        )
+        );
+        if done.is_ok() {
+            self.outline_z = z;
+        }
+        done
+    }
+
+    /// How high the last outline was drawn (mm): 0 on the bench, a part's top height on it.
+    /// "Make it solid" starts from adding onto the part when the outline is on one.
+    pub fn outline_z(&self) -> f64 {
+        self.outline_z
     }
 
     /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step,
     /// the height a named size ("height") like the outline's.
     pub fn make_solid(&mut self, height_mm: f64) -> Result<(), String> {
-        let height = free_name(&self.size_names(), "height");
+        self.make_solid_as(height_mm, Pull::NewPart)
+    }
+
+    /// "Make it solid" the way `pull` says: a new part, added onto the part the outline is on
+    /// (joined into it), or cut down into that part as a pocket `mm` deep. One undo step, the
+    /// distance a named size ("height", or "pocket" for a cut).
+    pub fn make_solid_as(&mut self, mm: f64, pull: Pull) -> Result<(), String> {
+        let (base, note) = match pull {
+            Pull::CutIn => ("pocket", "How deep the pocket goes"),
+            Pull::NewPart | Pull::AddOn => ("height", "Height"),
+        };
+        let name = free_name(&self.size_names(), base);
+        let extrude = match pull {
+            Pull::NewPart => serde_json::json!({"distance": name, "operation": "new"}),
+            Pull::AddOn => serde_json::json!({"distance": name, "operation": "join"}),
+            Pull::CutIn => serde_json::json!({
+                "distance": name,
+                "operation": "cut",
+                "direction": "negative"
+            }),
+        };
         self.run_group(
             crate::journey::SOLID_VERB,
-            &[
-                size_param(&height, height_mm, "Height"),
-                (
-                    "solid.extrude",
-                    serde_json::json!({"distance": height, "operation": "new"}),
-                ),
-            ],
+            &[size_param(&name, mm, note), ("solid.extrude", extrude)],
         )
     }
 
@@ -1360,6 +1408,40 @@ pub fn edge_segments(top: &Top, which: Edges) -> Vec<[(f64, f64, f64); 2]> {
     }
 }
 
+/// What "Make it solid" makes of an outline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pull {
+    /// Its own new part (an outline on the bench).
+    NewPart,
+    /// Added onto the part the outline is drawn on, as one piece with it.
+    AddOn,
+    /// Cut down into that part: a pocket, a recess, a slot.
+    CutIn,
+}
+
+impl Pull {
+    /// Every choice, in the panel's order.
+    pub const ALL: [Pull; 3] = [Pull::NewPart, Pull::AddOn, Pull::CutIn];
+
+    /// The choice in the panel.
+    pub fn words(self) -> &'static str {
+        match self {
+            Pull::NewPart => "A new part",
+            Pull::AddOn => "Added onto the part",
+            Pull::CutIn => "Cut into the part",
+        }
+    }
+}
+
+/// `sketch.create`'s parameters for a sketch called `name` on the level plane `z` mm up.
+fn sketch_plane(name: &str, z: f64) -> Value {
+    if z.abs() < 1e-9 {
+        serde_json::json!({"plane": "XY", "name": name})
+    } else {
+        serde_json::json!({"plane": "XY", "offset": format!("{z} mm"), "name": name})
+    }
+}
+
 /// The `parameters.add` step for a named length.
 fn size_param(name: &str, mm: f64, note: &str) -> (&'static str, Value) {
     (
@@ -1778,6 +1860,50 @@ mod tests {
         assert!(why.contains("solid.fillet"), "{why}");
         assert_eq!(d.session.undo.len(), steps, "nothing changed");
         assert!((volume(&mut d) - board_mm3).abs() < 1.0);
+    }
+
+    /// An outline drawn on the part's top, made solid, is added onto that part as one piece, or
+    /// cut down into it as a pocket, exactly its size; each answer one undo step, the pocket's
+    /// depth a named size of its own.
+    #[test]
+    fn an_outline_on_the_part_adds_onto_it_or_cuts_a_pocket() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        let block = 100.0 * 50.0 * 6.0;
+
+        let mut d = board();
+        let steps = d.session.undo.len();
+        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, 18.0)
+            .expect("draws on the top");
+        assert!((d.outline_z() - 18.0).abs() < 1e-9);
+        d.make_solid_as(6.0, Pull::AddOn).expect("adds on");
+        assert_eq!(d.session.undo.len(), steps + 2, "one step each");
+        assert!(
+            (volume(&mut d) - (board_mm3 + block)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        let top = d.top().expect("a part");
+        assert!(
+            (top.z - 24.0).abs() < 1e-6,
+            "one piece, 24 mm high: {top:?}"
+        );
+
+        let mut d = board();
+        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, 18.0)
+            .expect("draws on the top");
+        d.make_solid_as(6.0, Pull::CutIn).expect("cuts a pocket");
+        assert!(
+            (volume(&mut d) - (board_mm3 - block)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        assert!(d.sizes().iter().any(|s| s.name == "pocket"));
+        d.set_sizes(&[("pocket".into(), 10.0)]).expect("deeper");
+        assert!(
+            (volume(&mut d) - (board_mm3 - 100.0 * 50.0 * 10.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
     }
 
     /// A click on the part's top just inside its front edge picks that edge, as the kernel lists
