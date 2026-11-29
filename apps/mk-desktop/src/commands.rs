@@ -413,15 +413,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Make",
             Act::OpenTool(crate::tools::Tool::Solid),
         )),
-        later(
+        on_design(cmd(
             "make.hole",
             "Drill a hole",
             "Hole",
             "drill bore screw bolt pilot countersink counterbore",
             "Make",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Hole),
+        )),
         later(
             "make.round",
             "Round over",

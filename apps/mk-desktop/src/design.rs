@@ -291,22 +291,7 @@ impl Design {
         let taken = self.size_names();
         let width = free_name(&taken, "width");
         let depth = free_name(&taken, "depth");
-        // Feature names are unique too: "Outline", then "Outline 2".
-        let features: Vec<String> = self
-            .session
-            .doc
-            .features
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
-        let sketch = if features.iter().any(|n| n == "Outline") {
-            (2..)
-                .map(|n| format!("Outline {n}"))
-                .find(|n| !features.contains(n))
-                .unwrap_or_else(|| "Outline".into())
-        } else {
-            "Outline".to_string()
-        };
+        let sketch = self.free_feature_name("Outline");
         let (hw, hd) = (width_mm / 2.0, depth_mm / 2.0);
         self.run_group(
             crate::journey::OUTLINE_VERB,
@@ -352,6 +337,76 @@ impl Design {
                 ),
             ],
         )
+    }
+
+    /// "Drill a hole": straight down into the part from `at` (mm, a point on its top face), right
+    /// through it, `diameter_mm` across, one undo step. The diameter is a named size ("hole",
+    /// "hole2" for the next) like the outline's, so "Change a size" changes it in place.
+    pub fn drill(&mut self, at: (f64, f64, f64), diameter_mm: f64) -> Result<(), String> {
+        let diameter = free_name(&self.size_names(), "hole");
+        let feature = self.free_feature_name("Hole");
+        self.run_group(
+            HOLE_LABEL,
+            &[
+                size_param(&diameter, diameter_mm, "Hole diameter"),
+                (
+                    "solid.hole",
+                    serde_json::json!({
+                        "position": [at.0, at.1, at.2],
+                        "diameter": diameter,
+                        "name": feature
+                    }),
+                ),
+            ],
+        )
+    }
+
+    /// The top of the newest shown body, where a hole is drilled from: its box seen from above
+    /// and its height (`document.inspect`, measured; it changes nothing). `None` with no body.
+    pub fn top(&mut self) -> Option<Top> {
+        let inspected = self
+            .session
+            .execute(
+                "document.inspect",
+                &serde_json::json!({"measure": true, "timeline": false}),
+            )
+            .ok()?;
+        let body = inspected
+            .get("bodies")?
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|b| b.get("visible").and_then(Value::as_bool) == Some(true))?;
+        let corner = |key: &str| -> Option<[f64; 3]> {
+            let c = body.get("bbox")?.get(key)?.as_array()?;
+            Some([
+                c.first()?.as_f64()?,
+                c.get(1)?.as_f64()?,
+                c.get(2)?.as_f64()?,
+            ])
+        };
+        let (lo, hi) = (corner("min")?, corner("max")?);
+        Some(Top {
+            body: body.get("name")?.as_str()?.to_string(),
+            min: (lo[0], lo[1]),
+            max: (hi[0], hi[1]),
+            z: hi[2],
+        })
+    }
+
+    /// A feature name not taken yet: `base`, then "`base` 2", "`base` 3".
+    fn free_feature_name(&self, base: &str) -> String {
+        let taken: Vec<&str> = self
+            .session
+            .doc
+            .features
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        std::iter::once(base.to_string())
+            .chain((2..).map(|n| format!("{base} {n}")))
+            .find(|n| !taken.contains(&n.as_str()))
+            .unwrap_or_else(|| base.to_string())
     }
 
     /// The design's named sizes: its user parameters that are lengths, with their value in mm
@@ -627,6 +682,12 @@ impl Design {
     /// plane at z = 0, where outlines are drawn. `None` when the view looks along the plane or
     /// away from it.
     pub fn on_bench(&self, rect: Rect, at: egui::Pos2) -> Option<(f64, f64)> {
+        self.on_plane(rect, at, 0.0)
+    }
+
+    /// Where a point of the view lands on the level plane `z` mm up (a part's top, where a hole
+    /// is placed). `None` when the view looks along the plane or away from it.
+    pub fn on_plane(&self, rect: Rect, at: egui::Pos2, z: f64) -> Option<(f64, f64)> {
         let (o, d) = self.camera.ray(
             f64::from(at.x - rect.min.x),
             f64::from(at.y - rect.min.y),
@@ -636,14 +697,14 @@ impl Design {
         if d.z.abs() < 1e-9 {
             return None;
         }
-        let t = -o.z / d.z;
+        let t = (z - o.z) / d.z;
         (t > 0.0).then_some((o.x + d.x * t, o.y + d.y * t))
     }
 
-    /// Where a point of the bench top (mm) shows in the view `rect`, if it is in front.
-    pub fn on_screen(&self, rect: Rect, p: (f64, f64)) -> Option<egui::Pos2> {
+    /// Where a point of the design (mm: x, y, z) shows in the view `rect`, if it is in front.
+    pub fn on_screen(&self, rect: Rect, p: (f64, f64, f64)) -> Option<egui::Pos2> {
         let (x, y, _) = self.camera.to_screen(
-            Vec3::new(p.0, p.1, 0.0),
+            Vec3::new(p.0, p.1, p.2),
             f64::from(rect.width()),
             f64::from(rect.height()),
             1.0e5,
@@ -932,6 +993,23 @@ pub fn free_name(taken: &[String], base: &str) -> String {
         .unwrap_or_else(|| base.to_string())
 }
 
+/// The undo step a drilled hole makes, the same words as its panel's heading.
+pub const HOLE_LABEL: &str = "Drill a hole";
+
+/// The top of a part, seen from above: its box's corners on the bench (mm), its height (mm),
+/// and the body's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Top {
+    /// The body's name.
+    pub body: String,
+    /// The left front corner (least x and y).
+    pub min: (f64, f64),
+    /// The right back corner.
+    pub max: (f64, f64),
+    /// How high its top is.
+    pub z: f64,
+}
+
 /// The `parameters.add` step for a named length.
 fn size_param(name: &str, mm: f64, note: &str) -> (&'static str, Value) {
     (
@@ -1085,7 +1163,9 @@ mod tests {
         let d = blank();
         let rect = Rect::from_min_size(pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
         for p in [(0.0, 0.0), (50.0, -30.0), (-120.0, 75.0)] {
-            let seen = d.on_screen(rect, p).expect("in front of the camera");
+            let seen = d
+                .on_screen(rect, (p.0, p.1, 0.0))
+                .expect("in front of the camera");
             let (x, y) = d
                 .on_bench(rect, seen)
                 .expect("the view looks down at the bench");
@@ -1093,7 +1173,78 @@ mod tests {
                 (x - p.0).abs() < 0.5 && (y - p.1).abs() < 0.5,
                 "{p:?} came back as {x}, {y}"
             );
+            // The same on a part's top, 18 mm up.
+            let seen = d.on_screen(rect, (p.0, p.1, 18.0)).expect("in front");
+            let (x, y) = d.on_plane(rect, seen, 18.0).expect("looks down at it");
+            assert!(
+                (x - p.0).abs() < 0.5 && (y - p.1).abs() < 0.5,
+                "{p:?} came back as {x}, {y}"
+            );
         }
+    }
+
+    /// The volume of the design's one body (mm³), as the engine measures it.
+    fn volume(d: &mut Design) -> f64 {
+        let inspected = d
+            .execute(
+                "document.inspect",
+                &serde_json::json!({"measure": true, "timeline": false}),
+            )
+            .expect("inspects");
+        inspected["bodies"][0]["volume_mm3"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("a closed body: {inspected}"))
+    }
+
+    /// A hole drilled into the board's top goes right through it, is one undo step named after
+    /// its panel, and its diameter is a named size that changes the hole in place.
+    #[test]
+    fn a_drilled_hole_goes_through_as_one_step_and_its_size_stays_editable() {
+        let mut d = blank();
+        assert_eq!(d.top(), None, "nothing to drill yet");
+        d.draw_outline((0.0, 0.0), 300.0, 200.0).expect("draws");
+        d.make_solid(18.0).expect("pulls up");
+        let top = d.top().expect("a part");
+        assert_eq!((top.min, top.max), ((-150.0, -100.0), (150.0, 100.0)));
+        assert!((top.z - 18.0).abs() < 1e-6, "{top:?}");
+        let board = 300.0 * 200.0 * 18.0;
+        assert!((volume(&mut d) - board).abs() < 1.0);
+
+        let steps = d.session.undo.len();
+        d.drill((-100.0, 0.0, top.z), 10.0).expect("drills");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        assert_eq!(d.undo_label(), Some(HOLE_LABEL));
+        assert_eq!(HOLE_LABEL, crate::tools::Tool::Hole.heading());
+        let through = |r: f64| board - std::f64::consts::PI * r * r * 18.0;
+        assert!(
+            (volume(&mut d) - through(5.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+
+        let hole = d
+            .sizes()
+            .into_iter()
+            .find(|s| s.name == "hole")
+            .expect("named");
+        assert_eq!((hole.mm, hole.note.as_str()), (10.0, "Hole diameter"));
+        d.set_sizes(&[("hole".into(), 20.0)]).expect("changes");
+        assert!(
+            (volume(&mut d) - through(10.0)).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+
+        // Off the part, the kernel refuses it and nothing changes.
+        let steps = d.session.undo.len();
+        assert!(d.drill((500.0, 0.0, top.z), 10.0).is_err());
+        assert_eq!(d.session.undo.len(), steps);
+        assert!((volume(&mut d) - through(10.0)).abs() < 1.0);
+
+        // A second hole gets its own names.
+        d.drill((100.0, 0.0, top.z), 6.0).expect("drills again");
+        assert!(d.sizes().iter().any(|s| s.name == "hole2"));
+        assert!(d.session.doc.features.iter().any(|f| f.name == "Hole 2"));
     }
 
     #[test]

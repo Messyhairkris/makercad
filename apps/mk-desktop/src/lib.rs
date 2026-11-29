@@ -354,6 +354,9 @@ impl MakerApp {
                 for e in steps.into_iter().filter_map(Result::err) {
                     eprintln!("makercad: --journey: {e}");
                 }
+                if app.launch.fit {
+                    design.fit_view();
+                }
             }
             if let Some(tool) = app.launch.tool {
                 app.run(Act::OpenTool(tool), 0.0);
@@ -564,12 +567,30 @@ impl MakerApp {
             Act::OpenTool(tool) => {
                 let system = self.units_now().system();
                 if let Some(design) = self.design.as_mut() {
-                    self.task = Some(match tool {
-                        tools::Tool::Sizes => tools::TaskPanel::sizes(&design.sizes(), system),
-                        _ => tools::TaskPanel::new(tool, system),
-                    });
-                    self.env = Env::Design;
-                    self.screen = Screen::Design;
+                    let panel = match tool {
+                        tools::Tool::Sizes => {
+                            Some(tools::TaskPanel::sizes(&design.sizes(), system))
+                        }
+                        tools::Tool::Hole => {
+                            design.top().map(|top| tools::TaskPanel::hole(top, system))
+                        }
+                        _ => Some(tools::TaskPanel::new(tool, system)),
+                    };
+                    match panel {
+                        Some(panel) => {
+                            self.task = Some(panel);
+                            self.env = Env::Design;
+                            self.screen = Screen::Design;
+                        }
+                        None => {
+                            self.notice = Some((
+                                "A hole goes into a part: draw the outline and make it solid \
+                                 first."
+                                    .into(),
+                                now + 6.0,
+                            ));
+                        }
+                    }
                 } else {
                     self.notice = Some((
                         "The tools work on a design: start a project or open an example first."
@@ -1125,15 +1146,19 @@ impl MakerApp {
             .show(ui, |ui| {
                 if env == Env::Design {
                     let rect = ui.max_rect();
-                    // While the outline panel is open, a drag on the view draws it.
-                    let drawing = self
-                        .task
-                        .as_ref()
-                        .is_some_and(|t| t.tool == tools::Tool::Outline);
+                    // While the outline panel is open, a drag on the view draws it; while the
+                    // hole panel is, a click on the part places it.
+                    let tool = self.task.as_ref().map(|t| t.tool);
+                    let drawing = tool == Some(tools::Tool::Outline);
+                    let placing = tool == Some(tools::Tool::Hole);
                     if let Some(design) = self.design.as_mut() {
                         let view = design.show(ui, render_state.as_ref(), &p, drawing);
-                        if let Some(task) = self.task.as_mut().filter(|_| drawing) {
-                            outline_drag(design, task, &view);
+                        if let Some(task) = self.task.as_mut() {
+                            match task.tool {
+                                tools::Tool::Outline => outline_drag(design, task, &view),
+                                tools::Tool::Hole => hole_click(design, task, &view),
+                                tools::Tool::Solid | tools::Tool::Sizes => {}
+                            }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
                             });
@@ -1156,6 +1181,9 @@ impl MakerApp {
                         Align2::LEFT_BOTTOM,
                         if drawing {
                             "drag: draw the outline \u{b7} right-drag: move \u{b7} scroll: zoom"
+                        } else if placing {
+                            "click: place the hole \u{b7} drag: turn \u{b7} right-drag: move \u{b7} \
+                             scroll: zoom"
                         } else {
                             "drag: turn \u{b7} right-drag: move \u{b7} scroll: zoom \u{b7} \
                              double-click: fit"
@@ -1195,6 +1223,7 @@ impl MakerApp {
             } => design.draw_outline(centre, width_mm, depth_mm),
             tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
+            tools::Outcome::Hole { at, diameter_mm } => design.drill(at, diameter_mm),
         };
         match result {
             Ok(()) => self.task = None,
@@ -1266,6 +1295,23 @@ fn outline_drag(design: &design::Design, task: &mut tools::TaskPanel, view: &egu
     }
     if view.drag_stopped() {
         task.drag_from = None;
+    }
+}
+
+/// A click on the view while the hole panel is open: where it lands on the part's top plane
+/// places the hole (snapped, measured from the edges). A click off the part says so in the panel.
+fn hole_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
+    let Some(z) = task.top.as_ref().map(|t| t.z) else {
+        return;
+    };
+    if !view.clicked_by(egui::PointerButton::Primary) {
+        return;
+    }
+    if let Some(p) = view
+        .interact_pointer_pos()
+        .and_then(|at| design.on_plane(view.rect, at, z))
+    {
+        task.place(p);
     }
 }
 
@@ -1639,17 +1685,21 @@ impl MakerApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{design, outline_drag, tools, Spin};
+    use super::{design, hole_click, outline_drag, tools, Spin};
     use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, Rect, Sense};
     use mk_units::system::System;
 
+    /// What the design screen does with the view's response while a panel is open.
+    type Handler = fn(&design::Design, &mut tools::TaskPanel, &egui::Response);
+
     /// Plays pointer events through egui, one frame each, over a view that fills an 800 x 600
-    /// window, and hands every frame's response to `outline_drag` as the design screen does.
+    /// window, and hands every frame's response to `handle` as the design screen does.
     fn play(
         design: &design::Design,
         task: &mut tools::TaskPanel,
         view: Rect,
         frames: Vec<Vec<Event>>,
+        handle: Handler,
     ) {
         let ctx = egui::Context::default();
         for (i, events) in frames.into_iter().enumerate() {
@@ -1662,7 +1712,7 @@ mod tests {
             ctx.run_ui(input, |ui| {
                 let (_, response) =
                     ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-                outline_drag(design, task, &response);
+                handle(design, task, &response);
             })
             .drop_without_applying_deltas();
         }
@@ -1685,8 +1735,12 @@ mod tests {
         let design = design::Design::from_script("Drag", &serde_json::json!({ "commands": [] }))
             .expect("an empty design");
         let view = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-        let a = design.on_screen(view, (-100.0, -50.0)).expect("on screen");
-        let b = design.on_screen(view, (100.0, 60.0)).expect("on screen");
+        let a = design
+            .on_screen(view, (-100.0, -50.0, 0.0))
+            .expect("on screen");
+        let b = design
+            .on_screen(view, (100.0, 60.0, 0.0))
+            .expect("on screen");
         let half = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
         let gesture = |button| {
             vec![
@@ -1700,13 +1754,52 @@ mod tests {
         };
 
         let mut task = tools::TaskPanel::new(tools::Tool::Outline, System::Metric);
-        play(&design, &mut task, view, gesture(PointerButton::Primary));
+        let primary = gesture(PointerButton::Primary);
+        play(&design, &mut task, view, primary, outline_drag);
         assert_eq!(task.preview(), Some(((0.0, 5.0), 200.0, 110.0)));
         assert_eq!(task.drag_from, None, "the drag is over");
 
         let mut moved = tools::TaskPanel::new(tools::Tool::Outline, System::Metric);
-        play(&design, &mut moved, view, gesture(PointerButton::Secondary));
+        let secondary = gesture(PointerButton::Secondary);
+        play(&design, &mut moved, view, secondary, outline_drag);
         assert_eq!(moved.preview(), Some(((0.0, 0.0), 300.0, 200.0)));
+    }
+
+    /// A click on the board's top, the way a hand makes it (press and release in one place),
+    /// places the hole there, measured from the edges and snapped; a click off the board says so
+    /// and moves nothing.
+    #[test]
+    fn a_click_on_the_part_places_the_hole() {
+        let mut design =
+            design::Design::from_script("Click", &serde_json::json!({ "commands": [] }))
+                .expect("an empty design");
+        design
+            .draw_outline((0.0, 0.0), 300.0, 200.0)
+            .expect("draws");
+        design.make_solid(18.0).expect("pulls up");
+        let top = design.top().expect("a part");
+        let view = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let click = |at: Pos2| {
+            vec![
+                vec![Event::PointerMoved(at)],
+                vec![press(at, PointerButton::Primary, true)],
+                vec![press(at, PointerButton::Primary, false)],
+                vec![],
+            ]
+        };
+
+        let mut task = tools::TaskPanel::hole(top, System::Metric);
+        // 37 mm from the left edge and 142 mm from the front, on the top 18 mm up.
+        let on_top = design.on_screen(view, (-113.0, 42.0, 18.0)).expect("seen");
+        play(&design, &mut task, view, click(on_top), hole_click);
+        let texts: Vec<&str> = task.rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["5 mm", "40 mm", "140 mm"]);
+        assert_eq!(task.refused, None);
+
+        let off = design.on_screen(view, (200.0, 0.0, 18.0)).expect("seen");
+        play(&design, &mut task, view, click(off), hole_click);
+        assert!(task.refused.is_some(), "a click off the part says so");
+        assert_eq!(task.rows[1].text, "40 mm", "and moves nothing");
     }
 
     #[test]

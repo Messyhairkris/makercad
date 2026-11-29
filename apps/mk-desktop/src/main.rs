@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|solid|sizes]]
+//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|solid|sizes|hole] [--fit]]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -24,7 +24,8 @@
 //! being turned into the project's measuring system; `--direct` starts in Direct mode (no Project
 //! rail or step strip, doc 19 S4) whatever was saved; `--blank` opens an empty design, a new
 //! project's first moment (`--journey N` takes the first N steps with their default answers: 1
-//! draws the outline, 2 also makes it solid; `--tool` opens that tool's task panel); `--search` opens command
+//! draws the outline, 2 also makes it solid; `--tool` opens that tool's task panel; `--fit` frames
+//! the design alone, as with `--sample`); `--search` opens command
 //! search with TEXT typed; `--msaa` sets the view's anti-aliasing samples per pixel (by default 1
 //! while the view moves, and a still view is drawn once supersampled); `--windowed` does not
 //! maximize. `--screenshot` draws the window,
@@ -155,7 +156,8 @@ fn parse_args() -> Result<Args, String> {
                     "outline" => mk_desktop::tools::Tool::Outline,
                     "solid" => mk_desktop::tools::Tool::Solid,
                     "sizes" => mk_desktop::tools::Tool::Sizes,
-                    _ => return Err(format!("--tool outline, solid or sizes, not {v}")),
+                    "hole" => mk_desktop::tools::Tool::Hole,
+                    _ => return Err(format!("--tool outline, solid, sizes or hole, not {v}")),
                 });
             }
             "--search" => a.search = Some(value()?),

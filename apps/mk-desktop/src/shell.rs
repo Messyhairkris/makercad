@@ -742,6 +742,8 @@ pub fn step_strip(
                     .color(kit.p.muted),
             );
             ui.horizontal(|ui| {
+                // One word space between the verb and its object, as in a sentence.
+                ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(
                     RichText::new(step.verb)
                         .size(16.0)

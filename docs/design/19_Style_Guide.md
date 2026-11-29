@@ -521,11 +521,15 @@ evidence):
   the rectangle, its corners snapped to the mat's 10 mm lines (a quarter inch in an imperial
   project), and fills in the width and depth; a dashed preview with its sizes shows the answer
   before Enter (S10.3). Right-drag still moves the view.
+- "Drill a hole" (command search: "put a hole for a screw"): a click on the part's top places
+  it, each place measured from the left and the front edge the way you would mark it with a
+  square and snapped to the grid; a dashed circle and the two marking lines with their
+  distances show it first; it goes right through, one undo step, its diameter a named size.
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: other shapes (circle, from points), other planes, holes,
-   rounding over. Each one is opened by a step or by command search, never only from a menu.
+1. **More of the modelling tools**: other shapes (circle, from points), other planes, rounding
+   over, holes that stop short and screw-sized holes ("for an M4"). Each one is opened by a step or by command search, never only from a menu.
    The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
    inch.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate

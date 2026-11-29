@@ -16,7 +16,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::Size;
+use crate::design::{Size, Top};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -34,6 +34,8 @@ pub enum Tool {
     Solid,
     /// Change the design's named sizes.
     Sizes,
+    /// A hole straight down through the part, placed on its top.
+    Hole,
 }
 
 impl Tool {
@@ -43,6 +45,7 @@ impl Tool {
             Tool::Outline => "Draw the outline",
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change a size",
+            Tool::Hole => crate::design::HOLE_LABEL,
         }
     }
 
@@ -52,6 +55,7 @@ impl Tool {
             Tool::Outline => "Draw it",
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change it",
+            Tool::Hole => "Drill it",
         }
     }
 
@@ -70,6 +74,11 @@ impl Tool {
                 "Every size you have given, as it is now. Change any of them; the part follows, \
                  and one Undo puts them all back."
             }
+            Tool::Hole => {
+                "Click on the top of the part to place a hole (it snaps to the grid), or type \
+                 where it goes, measured from the edges as you would mark it. It goes right \
+                 through."
+            }
         }
     }
 }
@@ -87,6 +96,11 @@ pub enum Outcome {
     Solid { height_mm: f64 },
     /// Set these named sizes (name, mm). Only the ones that changed.
     Sizes(Vec<(String, f64)>),
+    /// Drill a hole this wide (mm) straight down from `at` (mm, on the part's top).
+    Hole {
+        at: (f64, f64, f64),
+        diameter_mm: f64,
+    },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -117,8 +131,22 @@ pub struct TaskPanel {
     pub centre: (f64, f64),
     /// Where a drag on the view began, on the bench top (mm), while it lasts.
     pub drag_from: Option<(f64, f64)>,
+    /// The part a hole goes into (its top), for "Drill a hole".
+    pub top: Option<Top>,
     /// Why the last attempt was refused, if it was (S7.5: what, why, what to do).
     pub refused: Option<String>,
+}
+
+/// What a hole panel says with no part to go into.
+const NOTHING_TO_DRILL: &str =
+    "There is no part to drill yet: draw the outline and make it solid first.";
+
+/// The hole a panel starts with: a wood screw's clearance, 5 mm, or 3/16 in.
+pub fn hole_default(system: System) -> f64 {
+    match system {
+        System::Metric => 5.0,
+        System::Imperial => 4.7625,
+    }
 }
 
 /// The grid a dragged outline snaps to (S3.12's graph paper): 10 mm, or a quarter inch.
@@ -178,7 +206,56 @@ impl TaskPanel {
                 .collect(),
             centre: (0.0, 0.0),
             drag_from: None,
+            top: None,
             refused: None,
+        }
+    }
+
+    /// "Drill a hole" into the part whose top is `top`: 5 mm (3/16 in) across, in the middle of
+    /// its top, each place measured from the left and the front edge.
+    pub fn hole(top: Top, system: System) -> Self {
+        let (w, d) = (top.max.0 - top.min.0, top.max.1 - top.min.1);
+        let mut panel = Self::with_rows(
+            Tool::Hole,
+            system,
+            &[
+                ("diameter", "Diameter", hole_default(system)),
+                ("from_left", "Distance from the left edge", w / 2.0),
+                ("from_front", "Distance from the front edge", d / 2.0),
+            ],
+        );
+        panel.top = Some(top);
+        panel
+    }
+
+    /// A click on the part's top at `p` (mm, on its plane) places the hole there, each distance
+    /// snapped to the project's grid from its edge. A click off the top says so.
+    pub fn place(&mut self, p: (f64, f64)) {
+        let Some(top) = &self.top else {
+            return;
+        };
+        if self.tool != Tool::Hole || self.rows.len() != 3 {
+            return;
+        }
+        let inside = |v: f64, lo: f64, hi: f64| v > lo && v < hi;
+        if !(inside(p.0, top.min.0, top.max.0) && inside(p.1, top.min.1, top.max.1)) {
+            self.refused = Some("That is off the part. Click on its top.".into());
+            return;
+        }
+        let step = grid_mm(self.system);
+        let left = snap(p.0 - top.min.0, step);
+        let front = snap(p.1 - top.min.1, step);
+        self.rows[1].text = system::show(left, self.system);
+        self.rows[2].text = system::show(front, self.system);
+        self.refused = None;
+    }
+
+    /// The hole the panel would drill now (where on the top, and how wide, mm), when its boxes
+    /// read and it is on the part: shown before it is drilled (S10.3).
+    pub fn hole_preview(&self) -> Option<((f64, f64, f64), f64)> {
+        match self.outcome() {
+            Ok(Outcome::Hole { at, diameter_mm }) => Some((at, diameter_mm)),
+            _ => None,
         }
     }
 
@@ -224,7 +301,8 @@ impl TaskPanel {
                 ],
             ),
             Tool::Solid => Self::with_rows(tool, system, &[("height", "Height", h)]),
-            Tool::Sizes => Self::with_rows(tool, system, &[]),
+            // With no part to go into, a hole panel has nothing to ask ([`TaskPanel::hole`]).
+            Tool::Sizes | Tool::Hole => Self::with_rows(tool, system, &[]),
         }
     }
 
@@ -281,6 +359,31 @@ impl TaskPanel {
                     .map(|(row, mm)| (row.name.clone(), mm))
                     .collect(),
             )),
+            (Tool::Hole, [diameter, left, front]) => {
+                let Some(top) = &self.top else {
+                    return Err(NOTHING_TO_DRILL.into());
+                };
+                let (w, d) = (top.max.0 - top.min.0, top.max.1 - top.min.1);
+                let off = |what: &str, mm: f64, size: f64, across: &str| {
+                    format!(
+                        "The hole's middle is {} from the {what} edge, past the part, which is \
+                         {} {across}. Click on the part's top, or type a smaller distance.",
+                        system::show(mm, self.system),
+                        system::show(size, self.system)
+                    )
+                };
+                if *left >= w {
+                    return Err(off("left", *left, w, "wide"));
+                }
+                if *front >= d {
+                    return Err(off("front", *front, d, "deep"));
+                }
+                Ok(Outcome::Hole {
+                    at: (top.min.0 + left, top.min.1 + front, top.z),
+                    diameter_mm: *diameter,
+                })
+            }
+            (Tool::Hole, []) => Err(NOTHING_TO_DRILL.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -310,11 +413,11 @@ impl TaskPanel {
         }
         let empty = self.rows.is_empty();
         if empty {
-            ui.label(
-                RichText::new("There are no sizes to change yet: draw the outline first.")
-                    .size(13.0)
-                    .color(p.ink),
-            );
+            let why = match self.tool {
+                Tool::Hole => NOTHING_TO_DRILL,
+                _ => "There are no sizes to change yet: draw the outline first.",
+            };
+            ui.label(RichText::new(why).size(13.0).color(p.ink));
         }
         if let Some(why) = &self.refused {
             ui.horizontal_wrapped(|ui| {
@@ -366,48 +469,97 @@ pub fn frame(p: &Palette) -> Frame {
 /// The panel's width.
 pub const WIDTH: f32 = 300.0;
 
-/// Paints the outline `panel` would draw, before it is drawn (S10.3: an answer has a visible
-/// consequence at once): a dashed ink rectangle on the bench top, its width written beside one
-/// edge and its depth beside the next, in the project's system. `to_screen` places a bench point
-/// (mm) in the view; nothing is painted while any corner is out of sight.
+/// Paints what `panel` would make, before it is made (S10.3: an answer has a visible consequence
+/// at once), in dashed ink with its sizes in the project's system:
+///
+/// * the outline: its rectangle on the bench top, its width beside one edge and its depth beside
+///   the next;
+/// * a hole: its circle on the part's top, and the two lines you would mark it out with, from the
+///   left edge and from the front edge, each with its distance.
+///
+/// `to_screen` places a point of the design (mm) in the view; nothing is painted while a point it
+/// needs is out of sight.
 pub fn paint_preview(
     painter: &egui::Painter,
     panel: &TaskPanel,
     p: &Palette,
-    to_screen: impl Fn((f64, f64)) -> Option<egui::Pos2>,
+    to_screen: impl Fn((f64, f64, f64)) -> Option<egui::Pos2>,
 ) {
-    let Some(((cx, cy), w, d)) = panel.preview() else {
-        return;
+    let dashed = |points: &[egui::Pos2]| {
+        painter.extend(egui::Shape::dashed_line(
+            points,
+            Stroke::new(theme::line::EDGE, p.ink),
+            8.0,
+            5.0,
+        ));
     };
-    let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
-    let Some(c) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        .map(&to_screen)
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-    else {
-        return;
-    };
-    let mut ring = c.clone();
-    ring.push(c[0]);
-    painter.extend(egui::Shape::dashed_line(
-        &ring,
-        Stroke::new(theme::line::EDGE, p.ink),
-        8.0,
-        5.0,
-    ));
-    let middle = c.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2()) / 4.0;
-    let font = egui::FontId::monospace(theme::size::LABEL);
-    for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
-        let mid = a + (b - a) / 2.0;
-        let out = (mid.to_vec2() - middle).normalized() * 16.0;
-        let galley = painter.layout_no_wrap(system::show(mm, panel.system), font.clone(), p.ink);
-        let at = egui::Rect::from_center_size(mid + out, galley.size());
-        painter.rect_filled(
-            at.expand(3.0),
-            CornerRadius::same(theme::radius::SMALL),
-            p.panel,
-        );
+    // A label that would cover one already written is left out: at a distance the sizes are in
+    // the panel anyway, and a pile of words over a small part reads as nothing.
+    let mut placed: Vec<egui::Rect> = Vec::new();
+    let mut label = |centre: egui::Pos2, mm: f64, words: &str| {
+        let text = format!("{}{words}", system::show(mm, panel.system));
+        let font = egui::FontId::monospace(theme::size::LABEL);
+        let galley = painter.layout_no_wrap(text, font, p.ink);
+        let at = egui::Rect::from_center_size(centre, galley.size());
+        let backing = at.expand(3.0);
+        if placed.iter().any(|r| r.intersects(backing)) {
+            return;
+        }
+        placed.push(backing);
+        painter.rect_filled(backing, CornerRadius::same(theme::radius::SMALL), p.panel);
         painter.galley(at.min, galley, p.ink);
+    };
+    if let Some(((cx, cy), w, d)) = panel.preview() {
+        let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
+        let Some(c) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            .map(|(x, y)| to_screen((x, y, 0.0)))
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let mut ring = c.clone();
+        ring.push(c[0]);
+        dashed(&ring);
+        let middle = c.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2()) / 4.0;
+        for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
+            let mid = a + (b - a) / 2.0;
+            label(mid + (mid.to_vec2() - middle).normalized() * 16.0, mm, "");
+        }
+    }
+    if let (Some(((x, y, z), diameter)), Some(top)) = (panel.hole_preview(), &panel.top) {
+        let r = diameter / 2.0;
+        let Some(circle) = (0..=40)
+            .map(|k| {
+                let a = std::f64::consts::TAU * f64::from(k) / 40.0;
+                to_screen((x + r * a.cos(), y + r * a.sin(), z))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        dashed(&circle);
+        // A centre punch's cross, the same size however far away: where the hole goes, even
+        // when the hole itself is a few pixels across.
+        if let Some(c) = to_screen((x, y, z)) {
+            let ink = Stroke::new(theme::line::HAIR, p.ink);
+            painter.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], ink);
+            painter.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], ink);
+        }
+        let marks = [
+            ((top.min.0, y), x - top.min.0, " from the left"),
+            ((x, top.min.1), y - top.min.1, " from the front"),
+        ];
+        for ((ex, ey), mm, words) in marks {
+            let (Some(edge), Some(middle)) = (to_screen((ex, ey, z)), to_screen((x, y, z))) else {
+                continue;
+            };
+            dashed(&[edge, middle]);
+            label(edge + (middle - edge) / 2.0 + vec2(0.0, -12.0), mm, words);
+        }
+        if let Some(rim) = to_screen((x + r, y, z)) {
+            label(rim + vec2(34.0, 0.0), diameter, " hole");
+        }
     }
 }
 
@@ -505,6 +657,75 @@ mod tests {
         s.drag((0.0, 0.0), (100.0, 50.0));
         assert_eq!(texts(&s), ["18 mm"]);
         assert_eq!(s.preview(), None);
+    }
+
+    /// The top of a 300 x 200 x 18 mm board centred on the origin.
+    fn board_top() -> Top {
+        Top {
+            body: "Body1".into(),
+            min: (-150.0, -100.0),
+            max: (150.0, 100.0),
+            z: 18.0,
+        }
+    }
+
+    #[test]
+    fn a_hole_panel_starts_in_the_middle_of_the_top_with_a_screw_hole() {
+        let m = TaskPanel::hole(board_top(), System::Metric);
+        assert_eq!(texts(&m), ["5 mm", "150 mm", "100 mm"]);
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Hole {
+                at: (0.0, 0.0, 18.0),
+                diameter_mm: 5.0
+            })
+        );
+        let i = TaskPanel::hole(board_top(), System::Imperial);
+        assert_eq!(i.rows[0].text, system::show(4.7625, System::Imperial));
+        assert_eq!(
+            TaskPanel::new(Tool::Hole, System::Metric).outcome(),
+            Err(NOTHING_TO_DRILL.to_string()),
+            "no part, nothing to ask"
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_top_places_the_hole_measured_from_the_edges() {
+        let mut m = TaskPanel::hole(board_top(), System::Metric);
+        // 37 mm from the left edge and 142 mm from the front, snapped to the 10 mm grid.
+        m.place((-113.0, 42.0));
+        assert_eq!(texts(&m), ["5 mm", "40 mm", "140 mm"]);
+        assert_eq!(m.hole_preview(), Some(((-110.0, 40.0, 18.0), 5.0)));
+        m.place((400.0, 0.0));
+        assert_eq!(
+            m.refused.as_deref(),
+            Some("That is off the part. Click on its top.")
+        );
+        assert_eq!(
+            texts(&m),
+            ["5 mm", "40 mm", "140 mm"],
+            "a click off the part moves nothing"
+        );
+        m.place((0.0, 0.0));
+        assert_eq!(m.refused, None, "a click on it is a new answer");
+    }
+
+    #[test]
+    fn a_hole_typed_past_the_part_is_refused_with_its_reason() {
+        let mut m = TaskPanel::hole(board_top(), System::Metric);
+        m.rows[1].text = "320 mm".into();
+        let why = m.outcome().unwrap_err();
+        assert!(
+            why.starts_with(
+                "The hole's middle is 320 mm from the left edge, past the part, which is 300 mm \
+                 wide."
+            ),
+            "{why}"
+        );
+        assert_eq!(m.hole_preview(), None, "nothing to show");
+        m.rows[1].text = "40 mm".into();
+        m.rows[2].text = "1 m".into();
+        assert!(m.outcome().unwrap_err().contains("200 mm deep"));
     }
 
     #[test]
