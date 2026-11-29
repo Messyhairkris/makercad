@@ -397,6 +397,15 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             TOOLS_NEXT,
         ),
         on_design(cmd(
+            "sketch.dimension",
+            "Change a size",
+            "Parameters",
+            "size sizes change edit resize dimension parameter width depth height bigger smaller \
+             longer shorter wider",
+            "Design",
+            Act::OpenTool(crate::tools::Tool::Sizes),
+        )),
+        on_design(cmd(
             "make.extrude",
             "Pull up",
             "Extrude",

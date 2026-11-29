@@ -514,12 +514,15 @@ evidence):
 - The first two tools are the strip's first two steps (S10.5): "Draw the outline" (a rectangle
   on the bench top, its width and depth filled in) and "Make it solid" (a height), each a task
   panel over the real SolidCraft commands and **one undo step** named after the step (S10.13).
+- Answers stay editable in place (S10.4): the outline's width and depth and the height are named
+  sizes; "Change a size" (search, or a done stage in the rail) changes any of them at once, one
+  undo step.
 
 Not built yet, in the order the journey needs them:
 
 1. **More of the modelling tools**: drawing the outline with the mouse on the canvas, other
-   shapes (circle, from points), other planes, holes, rounding over, and changing a size later
-   from the timeline. Each one is opened by a step or by command search, never only from a menu.
+   shapes (circle, from points), other planes, holes, rounding over. Each one is opened by a
+   step or by command search, never only from a menu.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
    screen of nine questions; it should become the task panel and the strip, each question asked
    at its moment with a default that Enter accepts.

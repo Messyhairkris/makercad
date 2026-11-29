@@ -356,7 +356,7 @@ impl MakerApp {
                 }
             }
             if let Some(tool) = app.launch.tool {
-                app.task = Some(tools::TaskPanel::new(tool, system));
+                app.run(Act::OpenTool(tool), 0.0);
             }
         }
         app
@@ -549,22 +549,33 @@ impl MakerApp {
                 self.guided = true;
             }
             Act::GoToStage(stage) => {
-                if let Some(env) = stage.place() {
+                // A drawn stage is changed in place (doc 19 S10.4): its sizes panel opens.
+                let drawn = matches!(stage, journey::Stage::Sketch | journey::Stage::Model)
+                    && self
+                        .design
+                        .as_ref()
+                        .is_some_and(design::Design::has_outline);
+                if drawn {
+                    self.run(Act::OpenTool(tools::Tool::Sizes), now);
+                } else if let Some(env) = stage.place() {
                     self.run(Act::Tab(env), now);
                 }
             }
             Act::OpenTool(tool) => {
-                if self.design.is_some() {
-                    let system = self.units_now().system();
-                    self.task = Some(tools::TaskPanel::new(tool, system));
+                let system = self.units_now().system();
+                if let Some(design) = self.design.as_mut() {
+                    self.task = Some(match tool {
+                        tools::Tool::Sizes => tools::TaskPanel::sizes(&design.sizes(), system),
+                        _ => tools::TaskPanel::new(tool, system),
+                    });
                     self.env = Env::Design;
                     self.screen = Screen::Design;
                 } else {
-                    say(
+                    self.notice = Some((
                         "The tools work on a design: start a project or open an example first."
                             .into(),
-                        6.0,
-                    );
+                        now + 6.0,
+                    ));
                 }
             }
             // An open project measures in its own system (D34): the choice is its. With none
@@ -1165,6 +1176,7 @@ impl MakerApp {
                 design.draw_outline(width_mm, depth_mm)
             }
             tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
+            tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
         };
         match result {
             Ok(()) => self.task = None,

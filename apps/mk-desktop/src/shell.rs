@@ -657,7 +657,10 @@ pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option
             .layout_no_wrap(stage.shown().to_string(), font, text_colour);
         let at = pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, text_colour);
+        let drawn = matches!(stage, Stage::Sketch | Stage::Model) && *state == State::Done;
         let where_ = match stage.place() {
+            // A drawn stage is changed in place (S10.4), not by going somewhere.
+            Some(_) if drawn => "Click to change its sizes.".to_string(),
             Some(env) => format!("Click to go to {}.", env.name()),
             None => "Said when the project was made; it heads the title block.".to_string(),
         };

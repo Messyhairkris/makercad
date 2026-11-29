@@ -2,9 +2,11 @@
 //! step of the strip names (S10.5: the journey *is* the first use of each tool).
 //!
 //! * **Draw the outline**: a rectangle on the bench top, centred on the origin, from a width and a
-//!   depth. It runs SolidCraft's own `sketch.create`, `sketch.rectangle.two_point` and
-//!   `sketch.finish`, as one undo step (S10.13).
+//!   depth. It runs SolidCraft's own sketch commands, as one undo step (S10.13), with its sides
+//!   driven by named sizes.
 //! * **Make it solid**: pulls the outline up by a height (`solid.extrude`), one undo step.
+//! * **Change a size**: every named size of the design, changed in place with the same effect
+//!   (S10.4: an answer stays editable at any time), all at once, one undo step.
 //!
 //! Every size is typed any way the maker likes and kept in the project's measuring system (D34,
 //! `quantity.rs`). Every field starts with an answer, so Enter, Enter goes straight through
@@ -13,6 +15,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
+use crate::design::Size;
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -28,6 +31,8 @@ pub enum Tool {
     Outline,
     /// Pull the outline up into a body.
     Solid,
+    /// Change the design's named sizes.
+    Sizes,
 }
 
 impl Tool {
@@ -36,6 +41,7 @@ impl Tool {
         match self {
             Tool::Outline => "Draw the outline",
             Tool::Solid => "Make it solid",
+            Tool::Sizes => "Change a size",
         }
     }
 
@@ -44,34 +50,64 @@ impl Tool {
         match self {
             Tool::Outline => "Draw it",
             Tool::Solid => "Make it solid",
+            Tool::Sizes => "Change it",
+        }
+    }
+
+    /// One line under the heading: what the tool does and where.
+    fn lead(self) -> &'static str {
+        match self {
+            Tool::Outline => {
+                "A rectangle on the bench top, centred where the axes meet. Type the sizes any \
+                 way you like; Enter keeps each one."
+            }
+            Tool::Solid => {
+                "Pull the outline up to make a part as thick as this. A board's thickness is a \
+                 good start."
+            }
+            Tool::Sizes => {
+                "Every size you have given, as it is now. Change any of them; the part follows, \
+                 and one Undo puts them all back."
+            }
         }
     }
 }
 
 /// What the task panel asks the shell to do.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     /// Draw a rectangle this wide and deep (mm), centred on the origin of the bench top.
     Outline { width_mm: f64, depth_mm: f64 },
     /// Pull the outline up by this much (mm).
     Solid { height_mm: f64 },
+    /// Set these named sizes (name, mm). Only the ones that changed.
+    Sizes(Vec<(String, f64)>),
     /// Close the panel; nothing changes.
     Cancel,
 }
 
-/// An open task panel: which tool, and the sizes as typed.
+/// One size box in a panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// The size's name in the design ("width"), or the tool's own name for it.
+    pub name: String,
+    /// What it measures, in a maker's words, shown above the box.
+    pub label: String,
+    /// The box's text, as typed.
+    pub text: String,
+    /// What it was when the panel opened, in mm (for "Change a size": only changes are sent).
+    pub was_mm: f64,
+}
+
+/// An open task panel: which tool, and its sizes as typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskPanel {
     /// The tool.
     pub tool: Tool,
     /// The project's measuring system: sizes are shown and kept in it.
     pub system: System,
-    /// Width (the outline) as typed.
-    pub width: String,
-    /// Depth (the outline) as typed.
-    pub depth: String,
-    /// Height (make it solid) as typed.
-    pub height: String,
+    /// The size boxes, in order.
+    pub rows: Vec<Row>,
     /// Why the last attempt was refused, if it was (S7.5: what, why, what to do).
     pub refused: Option<String>,
 }
@@ -87,33 +123,68 @@ pub fn defaults(system: System) -> (f64, f64, f64) {
 }
 
 impl TaskPanel {
-    /// A panel for `tool`, filled with the defaults, in `system`.
-    pub fn new(tool: Tool, system: System) -> Self {
-        let (w, d, h) = defaults(system);
+    fn with_rows(tool: Tool, system: System, rows: &[(&str, &str, f64)]) -> Self {
         Self {
             tool,
             system,
-            width: system::show(w, system),
-            depth: system::show(d, system),
-            height: system::show(h, system),
+            rows: rows
+                .iter()
+                .map(|(name, label, mm)| Row {
+                    name: (*name).to_string(),
+                    label: (*label).to_string(),
+                    text: system::show(*mm, system),
+                    was_mm: *mm,
+                })
+                .collect(),
             refused: None,
         }
+    }
+
+    /// A panel for `tool`, filled with the defaults, in `system`. ("Change a size" opens with
+    /// the design's sizes: [`TaskPanel::sizes`].)
+    pub fn new(tool: Tool, system: System) -> Self {
+        let (w, d, h) = defaults(system);
+        match tool {
+            Tool::Outline => Self::with_rows(
+                tool,
+                system,
+                &[
+                    ("width", "Width (left to right)", w),
+                    ("depth", "Depth (front to back)", d),
+                ],
+            ),
+            Tool::Solid => Self::with_rows(tool, system, &[("height", "Height", h)]),
+            Tool::Sizes => Self::with_rows(tool, system, &[]),
+        }
+    }
+
+    /// "Change a size", filled with the design's named sizes as they are now.
+    pub fn sizes(sizes: &[Size], system: System) -> Self {
+        let rows: Vec<(&str, &str, f64)> = sizes
+            .iter()
+            .map(|s| {
+                let label = if s.note.is_empty() { &s.name } else { &s.note };
+                (s.name.as_str(), label.as_str(), s.mm)
+            })
+            .collect();
+        Self::with_rows(Tool::Sizes, system, &rows)
     }
 
     /// The sizes read back, in millimetres, or why not. Each must read, and lie between nothing
     /// and [`MAX_MM`].
     pub fn outcome(&self) -> Result<Outcome, String> {
-        let size = |label: &str, text: &str| -> Result<f64, String> {
-            let r = system::read(text, self.system).map_err(|_| {
+        let read = |row: &Row| -> Result<f64, String> {
+            let label = row.label.to_lowercase();
+            let r = system::read(&row.text, self.system).map_err(|_| {
                 format!(
                     "The {label} \"{}\" doesn't read as a length. Type it like {}.",
-                    text.trim(),
+                    row.text.trim(),
                     self.system.examples()
                 )
             })?;
             if r.kept_mm <= 0.0 {
                 return Err(format!(
-                    "The {label} is zero. A part needs some {label} to be made."
+                    "The {label} is zero. A part needs some of it to be made."
                 ));
             }
             if r.kept_mm > MAX_MM {
@@ -124,14 +195,22 @@ impl TaskPanel {
             }
             Ok(r.kept_mm)
         };
-        match self.tool {
-            Tool::Outline => Ok(Outcome::Outline {
-                width_mm: size("width", &self.width)?,
-                depth_mm: size("depth", &self.depth)?,
+        let mm: Vec<f64> = self.rows.iter().map(read).collect::<Result<_, _>>()?;
+        match (self.tool, mm.as_slice()) {
+            (Tool::Outline, [w, d]) => Ok(Outcome::Outline {
+                width_mm: *w,
+                depth_mm: *d,
             }),
-            Tool::Solid => Ok(Outcome::Solid {
-                height_mm: size("height", &self.height)?,
-            }),
+            (Tool::Solid, [h]) => Ok(Outcome::Solid { height_mm: *h }),
+            (Tool::Sizes, _) => Ok(Outcome::Sizes(
+                self.rows
+                    .iter()
+                    .zip(mm.iter().copied())
+                    .filter(|(row, mm)| (mm - row.was_mm).abs() > 1e-9)
+                    .map(|(row, mm)| (row.name.clone(), mm))
+                    .collect(),
+            )),
+            _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
 
@@ -145,35 +224,26 @@ impl TaskPanel {
                 .strong()
                 .color(p.ink),
         );
-        let lead = match self.tool {
-            Tool::Outline => {
-                "A rectangle on the bench top, centred where the axes meet. Type the sizes any \
-                 way you like; Enter keeps each one."
-            }
-            Tool::Solid => {
-                "Pull the outline up to make a part as thick as this. A board's thickness is a \
-                 good start."
-            }
-        };
-        ui.add(egui::Label::new(RichText::new(lead).size(11.0).color(p.muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(self.tool.lead()).size(11.0).color(p.muted)).wrap());
         ui.add_space(8.0);
         let system = self.system;
-        let row = |ui: &mut Ui, label: &str, text: &mut String| {
-            ui.label(RichText::new(label).size(11.0).strong().color(p.ink));
+        for row in &mut self.rows {
+            ui.label(RichText::new(&row.label).size(11.0).strong().color(p.ink));
             let response = ui.add(
-                egui::TextEdit::singleline(text)
+                egui::TextEdit::singleline(&mut row.text)
                     .desired_width(ui.available_width())
                     .font(egui::FontId::proportional(13.0)),
             );
-            quantity::confirm_on_leave(&response, text, system);
-            quantity::say(ui, p, text, system);
-        };
-        match self.tool {
-            Tool::Outline => {
-                row(ui, "Width (left to right)", &mut self.width);
-                row(ui, "Depth (front to back)", &mut self.depth);
-            }
-            Tool::Solid => row(ui, "Height", &mut self.height),
+            quantity::confirm_on_leave(&response, &mut row.text, system);
+            quantity::say(ui, p, &row.text, system);
+        }
+        let empty = self.rows.is_empty();
+        if empty {
+            ui.label(
+                RichText::new("There are no sizes to change yet: draw the outline first.")
+                    .size(13.0)
+                    .color(p.ink),
+            );
         }
         if let Some(why) = &self.refused {
             ui.horizontal_wrapped(|ui| {
@@ -188,13 +258,13 @@ impl TaskPanel {
             });
         }
         ui.add_space(6.0);
-        let mut run = enter;
+        let mut run = enter && !empty;
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            if ui.add(accent_button(self.tool.verb())).clicked() {
+            if !empty && ui.add(accent_button(self.tool.verb())).clicked() {
                 run = true;
             }
             if ui
-                .add(plain_button(p, "Cancel"))
+                .add(plain_button(p, if empty { "Close" } else { "Cancel" }))
                 .on_hover_text("Close the panel. Nothing changes (Esc).")
                 .clicked()
             {
@@ -252,15 +322,20 @@ pub fn show_over(
 mod tests {
     use super::*;
 
+    fn texts(panel: &TaskPanel) -> Vec<&str> {
+        panel.rows.iter().map(|r| r.text.as_str()).collect()
+    }
+
     #[test]
     fn a_new_panel_offers_a_board_in_the_projects_units() {
         let m = TaskPanel::new(Tool::Outline, System::Metric);
+        assert_eq!(texts(&m), ["300 mm", "200 mm"]);
         assert_eq!(
-            (m.width.as_str(), m.depth.as_str(), m.height.as_str()),
-            ("300 mm", "200 mm", "18 mm")
+            texts(&TaskPanel::new(Tool::Solid, System::Metric)),
+            ["18 mm"]
         );
         let i = TaskPanel::new(Tool::Solid, System::Imperial);
-        assert_eq!(i.width, system::show(304.8, System::Imperial));
+        assert_eq!(i.rows[0].text, system::show(19.05, System::Imperial));
         // 3/4 in, kept to the document's 1/64 in (floating point, not an exact 19.05).
         let Ok(Outcome::Solid { height_mm }) = i.outcome() else {
             panic!("the default reads")
@@ -283,8 +358,8 @@ mod tests {
     #[test]
     fn sizes_typed_any_way_are_read_in_millimetres() {
         let mut m = TaskPanel::new(Tool::Outline, System::Metric);
-        m.width = "1 ft".into();
-        m.depth = "15 cm".into();
+        m.rows[0].text = "1 ft".into();
+        m.rows[1].text = "15 cm".into();
         assert_eq!(
             m.outcome(),
             Ok(Outcome::Outline {
@@ -293,7 +368,7 @@ mod tests {
             })
         );
         let mut i = TaskPanel::new(Tool::Solid, System::Imperial);
-        i.height = "18 mm".into();
+        i.rows[0].text = "18 mm".into();
         // Kept at the document's precision, 1/64 in.
         let Ok(Outcome::Solid { height_mm }) = i.outcome() else {
             panic!("reads")
@@ -304,19 +379,45 @@ mod tests {
     #[test]
     fn a_size_that_does_not_read_or_is_out_of_range_is_refused_with_its_reason() {
         let mut m = TaskPanel::new(Tool::Outline, System::Metric);
-        m.width = "wide".into();
+        m.rows[0].text = "wide".into();
         let why = m.outcome().unwrap_err();
         assert!(
-            why.starts_with("The width \"wide\" doesn't read as a length."),
+            why.starts_with("The width (left to right) \"wide\" doesn't read as a length."),
             "{why}"
         );
-        m.width = "0".into();
+        m.rows[0].text = "0".into();
         assert!(m.outcome().unwrap_err().contains("zero"));
-        m.width = "11 m".into();
+        m.rows[0].text = "11 m".into();
         assert!(m.outcome().unwrap_err().contains("more than the 10 m"));
         let mut s = TaskPanel::new(Tool::Solid, System::Metric);
-        s.height = "-3".into();
+        s.rows[0].text = "-3".into();
         assert!(s.outcome().is_err());
+    }
+
+    #[test]
+    fn change_a_size_sends_only_what_changed() {
+        let sizes = [
+            Size {
+                name: "width".into(),
+                mm: 300.0,
+                note: "Width (left to right)".into(),
+            },
+            Size {
+                name: "height".into(),
+                mm: 18.0,
+                note: String::new(),
+            },
+        ];
+        let mut panel = TaskPanel::sizes(&sizes, System::Metric);
+        assert_eq!(texts(&panel), ["300 mm", "18 mm"]);
+        assert_eq!(panel.rows[1].label, "height", "no note: the name stands in");
+        assert_eq!(panel.outcome(), Ok(Outcome::Sizes(vec![])));
+        panel.rows[1].text = "1 in".into();
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::Sizes(vec![("height".into(), 25.4)]))
+        );
+        assert!(TaskPanel::sizes(&[], System::Metric).rows.is_empty());
     }
 
     #[test]

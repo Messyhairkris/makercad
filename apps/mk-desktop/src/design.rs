@@ -279,34 +279,126 @@ impl Design {
     }
 
     /// "Draw the outline": a `width_mm` by `depth_mm` rectangle on the XY plane (the bench top),
-    /// centred on the origin, as SolidCraft's own sketch commands, one undo step.
+    /// centred on the origin, as SolidCraft's own sketch commands, one undo step. Its two sides
+    /// are driven by named sizes ("width", "depth"; "width2" for a second outline), so they can
+    /// be changed later in place ([`Design::set_sizes`], doc 19 S10.4).
     pub fn draw_outline(&mut self, width_mm: f64, depth_mm: f64) -> Result<(), String> {
+        let taken = self.size_names();
+        let width = free_name(&taken, "width");
+        let depth = free_name(&taken, "depth");
+        // Feature names are unique too: "Outline", then "Outline 2".
+        let features: Vec<String> = self
+            .session
+            .doc
+            .features
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        let sketch = if features.iter().any(|n| n == "Outline") {
+            (2..)
+                .map(|n| format!("Outline {n}"))
+                .find(|n| !features.contains(n))
+                .unwrap_or_else(|| "Outline".into())
+        } else {
+            "Outline".to_string()
+        };
         let (hw, hd) = (width_mm / 2.0, depth_mm / 2.0);
         self.run_group(
             crate::journey::OUTLINE_VERB,
             &[
+                size_param(&width, width_mm, "Width (left to right)"),
+                size_param(&depth, depth_mm, "Depth (front to back)"),
                 (
                     "sketch.create",
-                    serde_json::json!({"plane": "XY", "name": "Outline"}),
+                    serde_json::json!({"plane": "XY", "name": sketch}),
                 ),
                 (
                     "sketch.rectangle.two_point",
                     serde_json::json!({"p0": [-hw, -hd], "p1": [hw, hd]}),
+                ),
+                // The rectangle's first side runs left to right, its second front to back.
+                (
+                    "sketch.dimension",
+                    serde_json::json!({"entities": ["l1"], "value": width}),
+                ),
+                (
+                    "sketch.dimension",
+                    serde_json::json!({"entities": ["l2"], "value": depth}),
                 ),
                 ("sketch.finish", serde_json::json!({})),
             ],
         )
     }
 
-    /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step.
+    /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step,
+    /// the height a named size ("height") like the outline's.
     pub fn make_solid(&mut self, height_mm: f64) -> Result<(), String> {
+        let height = free_name(&self.size_names(), "height");
         self.run_group(
             crate::journey::SOLID_VERB,
-            &[(
-                "solid.extrude",
-                serde_json::json!({"distance": height_mm, "operation": "new"}),
-            )],
+            &[
+                size_param(&height, height_mm, "Height"),
+                (
+                    "solid.extrude",
+                    serde_json::json!({"distance": height, "operation": "new"}),
+                ),
+            ],
         )
+    }
+
+    /// The design's named sizes: its user parameters that are lengths, with their value in mm
+    /// and their note ("Width (left to right)"). The engine's `parameters.list`, which changes
+    /// nothing.
+    pub fn sizes(&mut self) -> Vec<Size> {
+        let Ok(list) = self
+            .session
+            .execute("parameters.list", &serde_json::json!({}))
+        else {
+            return Vec::new();
+        };
+        list.get("parameters")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|row| row.get("source").and_then(Value::as_str) == Some("user"))
+            .filter(|row| {
+                matches!(
+                    row.get("unit").and_then(Value::as_str),
+                    Some("mm" | "cm" | "m" | "in" | "ft")
+                )
+            })
+            .filter_map(|row| {
+                Some(Size {
+                    name: row.get("name")?.as_str()?.to_string(),
+                    mm: row.get("value")?.as_f64()?,
+                    note: row
+                        .get("comment")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                })
+            })
+            .collect()
+    }
+
+    /// Changes named sizes (name, mm) all at once, as one undo step: the engine checks them
+    /// together and rebuilds once, all or nothing.
+    pub fn set_sizes(&mut self, changes: &[(String, f64)]) -> Result<(), String> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let map: serde_json::Map<String, Value> = changes
+            .iter()
+            .map(|(name, mm)| (name.clone(), Value::String(format!("{mm} mm"))))
+            .collect();
+        self.run_group(
+            "Change a size",
+            &[("parameters.change", serde_json::json!({ "changes": map }))],
+        )
+    }
+
+    fn size_names(&mut self) -> Vec<String> {
+        self.sizes().into_iter().map(|s| s.name).collect()
     }
 
     /// Whether the design has an outline: a sketch on its timeline.
@@ -778,6 +870,36 @@ fn same_view(a: &Camera, b: &Camera) -> bool {
 }
 
 /// The design's box (min, max), or `None` while it is empty.
+/// A named size of the design: a user parameter that is a length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Size {
+    /// Its name in the design ("width").
+    pub name: String,
+    /// Its value in millimetres.
+    pub mm: f64,
+    /// What it measures, in a maker's words ("Width (left to right)").
+    pub note: String,
+}
+
+/// `base`, or `base2`, `base3`... whichever is not in `taken`.
+pub fn free_name(taken: &[String], base: &str) -> String {
+    if !taken.iter().any(|t| t == base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| !taken.contains(name))
+        .unwrap_or_else(|| base.to_string())
+}
+
+/// The `parameters.add` step for a named length.
+fn size_param(name: &str, mm: f64, note: &str) -> (&'static str, Value) {
+    (
+        "parameters.add",
+        serde_json::json!({"name": name, "expression": format!("{mm} mm"), "comment": note}),
+    )
+}
+
 /// Whether the design has a shown body. Not [`design_box`]: the engine's bounds count the sketches
 /// it draws too, and an outline is not yet a part.
 fn has_bodies(session: &Session) -> bool {
@@ -880,6 +1002,50 @@ mod tests {
         assert!(!d.has_body() && d.has_outline());
         d.undo().expect("undo");
         assert!(!d.has_outline() && !d.has_body());
+    }
+
+    /// An answer stays editable in place, with the same effect (doc 19 S10.4): the outline's and
+    /// the height's sizes are named, listed, and changed together as one undo step.
+    #[test]
+    fn the_sizes_are_named_listed_and_changed_in_place() {
+        let mut d = blank();
+        d.draw_outline(300.0, 200.0).expect("draws");
+        d.make_solid(18.0).expect("pulls up");
+        let sizes = d.sizes();
+        let named: Vec<(&str, f64)> = sizes.iter().map(|s| (s.name.as_str(), s.mm)).collect();
+        assert_eq!(
+            named,
+            [("width", 300.0), ("depth", 200.0), ("height", 18.0)]
+        );
+        assert_eq!(sizes[0].note, "Width (left to right)");
+
+        let undo = d.session.undo.len();
+        d.set_sizes(&[("width".into(), 350.0), ("height".into(), 25.0)])
+            .expect("changes");
+        assert_eq!(d.session.undo.len(), undo + 1, "one step");
+        assert_eq!(d.undo_label(), Some("Change a size"));
+        let (min, max) = design_box(&d.session).expect("a body");
+        let size = [max.x - min.x, max.y - min.y, max.z - min.z];
+        for (got, want) in size.iter().zip([350.0, 200.0, 25.0]) {
+            assert!((got - want).abs() < 1e-6, "{size:?}");
+        }
+        d.undo().expect("undo");
+        let (min, max) = design_box(&d.session).expect("a body");
+        assert!(
+            (max.x - min.x - 300.0).abs() < 1e-6,
+            "undo puts the width back"
+        );
+    }
+
+    #[test]
+    fn a_second_outline_gets_its_own_names() {
+        let mut d = blank();
+        d.draw_outline(100.0, 50.0).expect("draws");
+        d.draw_outline(40.0, 30.0).expect("draws again");
+        let names: Vec<String> = d.sizes().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["width", "depth", "width2", "depth2"]);
+        assert_eq!(free_name(&["a".into(), "a2".into()], "a"), "a3");
+        assert_eq!(free_name(&[], "a"), "a");
     }
 
     #[test]
