@@ -26,7 +26,9 @@ use solidcore_record::Vec3;
 use solidcraft_engine::Session;
 use solidcraft_viewport::hatch::HATCH_COLOURS;
 use solidcraft_viewport::vec::Bounds;
-use solidcraft_viewport::{Camera, Rgb, Scene, StandardView, MAX_SECTION_PLANES, SECTION_CAP};
+use solidcraft_viewport::{
+    Camera, CameraAnim, Rgb, Scene, StandardView, MAX_SECTION_PLANES, SECTION_CAP,
+};
 use solidcraft_viewport_gpu::view::{Frame, GpuTarget, Renderer, SceneSlot};
 
 use crate::scale_figure::ScaleFigure;
@@ -93,6 +95,10 @@ pub struct Design {
     last_move: Option<Instant>,
     /// The design has a body (kept up to date each time the scene is built), for the step strip.
     body: bool,
+    /// A view asked for since the last frame: the next frame starts the turn toward it.
+    glide_to: Option<Camera>,
+    /// The turn toward a view the person asked for, in progress (SolidCraft's eased camera move).
+    glide: Option<CameraAnim>,
 }
 
 /// How long the view must stay still before it is drawn with smooth edges.
@@ -173,6 +179,8 @@ impl Design {
             show_sancho: true,
             turning: false,
             last_move: None,
+            glide_to: None,
+            glide: None,
         };
         design.home_view();
         Ok(design)
@@ -558,7 +566,51 @@ impl Design {
 
     fn set_camera(&mut self, camera: Camera) {
         self.camera = camera;
+        self.glide_to = None;
+        self.glide = None;
         self.picture_dirty = true;
+    }
+
+    /// The view's camera (the view cube turns with it).
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
+    /// Runs a view change the person asked for (Fit, Front, the view cube) as a short eased turn
+    /// instead of a jump, so they keep their bearings. Only ever started by them (S10.12).
+    pub fn glide(&mut self, change: impl FnOnce(&mut Self)) {
+        let from = self.camera;
+        change(self);
+        let to = self.camera;
+        self.camera = from;
+        self.glide_to = Some(to);
+        self.picture_dirty = true;
+    }
+
+    /// Turns the view to look from `dir` (from the design toward the eye), keeping what is in the
+    /// middle of the view and how near it is, the way a click on Fusion's view cube does.
+    pub fn look_toward(&mut self, dir: (f64, f64, f64)) {
+        let to = self.camera.looking_from(Vec3::new(dir.0, dir.1, dir.2));
+        self.glide(|d| d.camera = to);
+    }
+
+    /// The point the wheel zooms toward: where the line under the pointer meets the plane through
+    /// the middle of the view, square to it. It stays still on screen as the view zooms.
+    fn zoom_anchor(&self, rect: Rect, at: egui::Pos2) -> Vec3 {
+        let (o, d) = self.camera.ray(
+            f64::from(at.x - rect.min.x),
+            f64::from(at.y - rect.min.y),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        let (_, _, b) = self.camera.basis();
+        let t0 = self.camera.target;
+        let along = d.x * b.x + d.y * b.y + d.z * b.z;
+        if along.abs() < 1e-9 {
+            return t0;
+        }
+        let t = ((t0.x - o.x) * b.x + (t0.y - o.y) * b.y + (t0.z - o.z) * b.z) / along;
+        Vec3::new(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
     }
 
     /// Turns the view as a drag of `dx` pixels would (`--spin` measures the frame rate with it).
@@ -635,24 +687,46 @@ impl Design {
     ) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let mut moving = std::mem::take(&mut self.turning);
-        if response.dragged_by(PointerButton::Primary) && !draws {
-            let d = response.drag_delta();
-            self.camera.orbit(f64::from(d.x), f64::from(d.y));
+        // A turn the person asked for (a view button, the view cube) eases in over a few frames.
+        let now = ui.input(|i| i.time);
+        if let Some(to) = self.glide_to.take() {
+            self.glide = Some(CameraAnim::new(self.camera, to, now));
+        }
+        if let Some(anim) = self.glide {
+            let (camera, done) = anim.sample(now);
+            self.camera = camera;
+            self.glide = (!done).then_some(anim);
+            ui.ctx().request_repaint();
             moving = true;
         }
-        if response.dragged_by(PointerButton::Secondary)
-            || response.dragged_by(PointerButton::Middle)
-        {
+        // The mouse as in Fusion (SolidCraft's "fusion" navigation preset): right drag or
+        // Shift + middle drag turns, middle drag moves, the wheel zooms toward the pointer. A
+        // left drag on the view also turns while no tool draws with it, and Shift + right drag
+        // moves for a mouse or touchpad without a middle button.
+        let shift = ui.input(|i| i.modifiers.shift);
+        let by = |b| response.dragged_by(b);
+        let orbit = (by(PointerButton::Primary) && !draws)
+            || (by(PointerButton::Secondary) && !shift)
+            || (by(PointerButton::Middle) && shift);
+        let pan = (by(PointerButton::Middle) && !shift) || (by(PointerButton::Secondary) && shift);
+        if orbit || pan {
+            self.glide = None;
             let d = response.drag_delta();
-            self.camera
-                .pan(f64::from(d.x), f64::from(d.y), f64::from(rect.height()));
+            if orbit {
+                self.camera.orbit(f64::from(d.x), f64::from(d.y));
+            } else {
+                self.camera
+                    .pan(f64::from(d.x), f64::from(d.y), f64::from(rect.height()));
+            }
             moving = true;
         }
         if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            let (scroll, at) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
             if scroll != 0.0 {
+                self.glide = None;
+                let anchor = at.map(|at| self.zoom_anchor(rect, at));
                 self.camera
-                    .zoom_at((-f64::from(scroll) * 0.002).exp(), None);
+                    .zoom_at((-f64::from(scroll) * 0.002).exp(), anchor);
                 moving = true;
             }
         }
@@ -661,7 +735,7 @@ impl Design {
             self.last_move = Some(Instant::now());
         }
         if response.double_clicked() {
-            self.fit_view();
+            self.glide(Self::fit_view);
         }
         // Plain frames while the view moves, then one smooth frame once it has settled (the
         // renderer keeps that picture, so a still view costs nothing more).
@@ -1202,6 +1276,39 @@ mod tests {
     fn blank() -> Design {
         Design::from_script("Spice rack", &serde_json::json!({"commands": []}))
             .expect("an empty design starts")
+    }
+
+    /// The wheel zooms toward the pointer: the point under it stays under it, in and out, away
+    /// from the middle of the view.
+    #[test]
+    fn the_wheel_zooms_toward_the_pointer() {
+        let mut d = blank();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let at = pos2(620.0, 140.0);
+        for factor in [0.5, 2.0] {
+            let anchor = d.zoom_anchor(rect, at);
+            d.camera.zoom_at(factor, Some(anchor));
+            let seen = d
+                .on_screen(rect, (anchor.x, anchor.y, anchor.z))
+                .expect("still in front");
+            assert!((seen - at).length() < 0.5, "{factor}: {seen:?}");
+        }
+    }
+
+    /// A view asked for turns toward it, it does not jump: the camera is where it was until the
+    /// view is drawn, and one asked for while another turn is under way replaces it.
+    #[test]
+    fn a_view_asked_for_is_a_turn_toward_it() {
+        let mut d = blank();
+        let before = d.camera;
+        d.look_toward((0.0, 0.0, 1.0));
+        assert_eq!(d.camera, before, "nothing moves until the next frame");
+        let to = d.glide_to.expect("a turn to start");
+        assert!(to.back().z > 0.999, "toward the top");
+        assert_eq!(to.target, before.target, "keeping what is in the middle");
+        assert_eq!(to.distance, before.distance, "and how near it is");
+        d.glide(|d| d.look_from(StandardView::Front));
+        assert!(d.glide_to.expect("the newer turn").back().y < -0.999);
     }
 
     /// The journey's first two tools on an empty design, as a person would run them: an outline,

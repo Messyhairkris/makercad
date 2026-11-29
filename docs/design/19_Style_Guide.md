@@ -508,6 +508,11 @@ evidence):
   does not; "Hide steps" folds it to one line (S10.10).
 - The left toolbox column is gone: the view commands are a view bar on the canvas, and the
   title block (name, what it is for, units, date) sits once at the canvas's bottom right (S3.16).
+- Moving around the view is SolidCraft's and Fusion's (PM direction 2026-11-29): a view cube at
+  the canvas's top right (faces, edges and corners, in our paper and ink), the Fusion mouse
+  (right drag turns, middle drag moves), the wheel zooming toward the pointer, and every view
+  asked for easing in rather than jumping. The camera is SolidCraft's; its compass and
+  navigation bar are brand material and stay out.
 - The opening screen has one filled button: "Start a project", or "Open it" when one is under way
   (S10.7). Its project rows show the eight stages.
 
@@ -520,7 +525,7 @@ evidence):
 - The outline can be drawn with the mouse: while its panel is open, a drag on the bench draws
   the rectangle, its corners snapped to the mat's 10 mm lines (a quarter inch in an imperial
   project), and fills in the width and depth; a dashed preview with its sizes shows the answer
-  before Enter (S10.3). Right-drag still moves the view.
+  before Enter (S10.3). Right-drag turns the view and middle-drag moves it meanwhile.
 - "Drill a hole" (command search: "put a hole for a screw"): a click on the part's top places
   it, each place measured from the left and the front edge the way you would mark it with a
   square and snapped to the grid; a dashed circle and the two marking lines with their

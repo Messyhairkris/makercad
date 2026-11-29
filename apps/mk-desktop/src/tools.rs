@@ -71,7 +71,7 @@ impl Tool {
         match self {
             Tool::Outline => {
                 "Drag on the grid to draw a rectangle (it snaps to the grid), or type the sizes \
-                 any way you like. Enter keeps each one; right-drag moves the view."
+                 any way you like. Enter keeps each one; right-drag turns the view."
             }
             Tool::Solid => {
                 "Pull the outline up to make a part as thick as this. A board's thickness is a \
@@ -92,7 +92,7 @@ impl Tool {
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
-                 grid), or type how wide it is. Enter keeps it; right-drag moves the view."
+                 grid), or type how wide it is. Enter keeps it; right-drag turns the view."
             }
         }
     }

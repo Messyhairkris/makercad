@@ -26,6 +26,7 @@ pub mod shell;
 pub mod stage;
 pub mod theme;
 pub mod tools;
+pub mod view_cube;
 pub mod workshop_screen;
 
 use std::time::{Duration, Instant};
@@ -627,9 +628,9 @@ impl MakerApp {
             Act::FitView | Act::WholeView | Act::LookFrom(_) | Act::Sancho => {
                 if let Some(d) = self.design.as_mut() {
                     match act {
-                        Act::FitView => d.fit_view(),
-                        Act::WholeView => d.home_view(),
-                        Act::LookFrom(side) => d.look_from(side),
+                        Act::FitView => d.glide(design::Design::fit_view),
+                        Act::WholeView => d.glide(design::Design::home_view),
+                        Act::LookFrom(side) => d.glide(|d| d.look_from(side)),
                         _ => d.show_sancho(!d.sancho_shown()),
                     }
                     self.env = Env::Design;
@@ -1171,6 +1172,9 @@ impl MakerApp {
                                 design.on_screen(view.rect, q)
                             });
                         }
+                        if let Some(dir) = view_cube::show(ui, design.camera(), view.rect, &p) {
+                            design.look_toward(view_cube::vector(dir));
+                        }
                     }
                     if let Some(task) = self.task.as_mut() {
                         outcome = tools::show_over(&ctx, rect, task, &p, enter);
@@ -1188,16 +1192,17 @@ impl MakerApp {
                         rect.left_bottom() + vec2(12.0, -10.0),
                         Align2::LEFT_BOTTOM,
                         if tool == Some(tools::Tool::Circle) {
-                            "drag from the middle: draw the circle \u{b7} right-drag: move \u{b7} \
-                             scroll: zoom"
+                            "drag from the middle: draw the circle \u{b7} right-drag: turn \u{b7} \
+                             middle-drag: move \u{b7} scroll: zoom"
                         } else if drawing {
-                            "drag: draw the outline \u{b7} right-drag: move \u{b7} scroll: zoom"
+                            "drag: draw the outline \u{b7} right-drag: turn \u{b7} middle-drag: \
+                             move \u{b7} scroll: zoom"
                         } else if placing {
-                            "click: place the hole \u{b7} drag: turn \u{b7} right-drag: move \u{b7} \
-                             scroll: zoom"
+                            "click: place the hole \u{b7} drag: turn \u{b7} middle-drag: move \
+                             \u{b7} scroll: zoom"
                         } else {
-                            "drag: turn \u{b7} right-drag: move \u{b7} scroll: zoom \u{b7} \
-                             double-click: fit"
+                            "drag: turn \u{b7} middle-drag or Shift+right-drag: move \u{b7} \
+                             scroll: zoom \u{b7} double-click: fit"
                         },
                         egui::FontId::proportional(11.0),
                         p.muted,
@@ -1744,8 +1749,8 @@ mod tests {
     }
 
     /// The drag the way a hand makes it: the press, two moves, the release. The panel ends up
-    /// holding the snapped rectangle between the two bench points, and a right-drag (the view's
-    /// move) draws nothing.
+    /// holding the snapped rectangle between the two bench points, and a right-drag (it turns
+    /// the view) draws nothing.
     #[test]
     fn a_drag_on_the_view_fills_in_the_outline_panel() {
         let design = design::Design::from_script("Drag", &serde_json::json!({ "commands": [] }))
