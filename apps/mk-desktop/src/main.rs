@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|solid|sizes|hole] [--fit]]
+//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|solid|sizes|hole|round] [--fit]]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -157,7 +157,12 @@ fn parse_args() -> Result<Args, String> {
                     "solid" => mk_desktop::tools::Tool::Solid,
                     "sizes" => mk_desktop::tools::Tool::Sizes,
                     "hole" => mk_desktop::tools::Tool::Hole,
-                    _ => return Err(format!("--tool outline, solid, sizes or hole, not {v}")),
+                    "round" => mk_desktop::tools::Tool::Round,
+                    _ => {
+                        return Err(format!(
+                            "--tool outline, solid, sizes, hole or round, not {v}"
+                        ))
+                    }
                 });
             }
             "--search" => a.search = Some(value()?),

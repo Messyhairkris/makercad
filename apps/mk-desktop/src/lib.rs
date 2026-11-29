@@ -574,6 +574,9 @@ impl MakerApp {
                         tools::Tool::Hole => {
                             design.top().map(|top| tools::TaskPanel::hole(top, system))
                         }
+                        tools::Tool::Round => {
+                            design.top().map(|top| tools::TaskPanel::round(top, system))
+                        }
                         _ => Some(tools::TaskPanel::new(tool, system)),
                     };
                     match panel {
@@ -583,10 +586,13 @@ impl MakerApp {
                             self.screen = Screen::Design;
                         }
                         None => {
+                            let what = if tool == tools::Tool::Hole {
+                                "A hole goes into a part"
+                            } else {
+                                "Rounding over needs a part"
+                            };
                             self.notice = Some((
-                                "A hole goes into a part: draw the outline and make it solid \
-                                 first."
-                                    .into(),
+                                format!("{what}: draw the outline and make it solid first."),
                                 now + 6.0,
                             ));
                         }
@@ -1157,7 +1163,7 @@ impl MakerApp {
                             match task.tool {
                                 tools::Tool::Outline => outline_drag(design, task, &view),
                                 tools::Tool::Hole => hole_click(design, task, &view),
-                                tools::Tool::Solid | tools::Tool::Sizes => {}
+                                tools::Tool::Solid | tools::Tool::Sizes | tools::Tool::Round => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
@@ -1224,6 +1230,7 @@ impl MakerApp {
             tools::Outcome::Solid { height_mm } => design.make_solid(height_mm),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
             tools::Outcome::Hole { at, diameter_mm } => design.drill(at, diameter_mm),
+            tools::Outcome::Round { edges, radius_mm } => design.round_over(edges, radius_mm),
         };
         match result {
             Ok(()) => self.task = None,

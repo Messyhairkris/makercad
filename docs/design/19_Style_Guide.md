@@ -525,11 +525,15 @@ evidence):
   it, each place measured from the left and the front edge the way you would mark it with a
   square and snapped to the grid; a dashed circle and the two marking lines with their
   distances show it first; it goes right through, one undo step, its diameter a named size.
+- "Round over" (command search: "rounded", "soften the edges"): the top edges, the corners or
+  every edge of the part, and how round; the chosen edges are drawn heavy before the bit goes
+  in; one undo step, its radius a named size; a radius too big for the part is refused with
+  the kernel's largest that fits.
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: other shapes (circle, from points), other planes, rounding
-   over, holes that stop short and screw-sized holes ("for an M4"). Each one is opened by a step or by command search, never only from a menu.
+1. **More of the modelling tools**: other shapes (circle, from points), other planes, holes
+   that stop short and screw-sized holes ("for an M4"), picking single edges to round. Each one is opened by a step or by command search, never only from a menu.
    The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
    inch.
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate

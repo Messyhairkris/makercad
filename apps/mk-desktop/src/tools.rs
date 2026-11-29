@@ -16,7 +16,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::{Size, Top};
+use crate::design::{edge_segments, Edges, Size, Top};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -36,6 +36,8 @@ pub enum Tool {
     Sizes,
     /// A hole straight down through the part, placed on its top.
     Hole,
+    /// Round the part's edges over.
+    Round,
 }
 
 impl Tool {
@@ -46,6 +48,7 @@ impl Tool {
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change a size",
             Tool::Hole => crate::design::HOLE_LABEL,
+            Tool::Round => crate::design::ROUND_LABEL,
         }
     }
 
@@ -56,6 +59,7 @@ impl Tool {
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change it",
             Tool::Hole => "Drill it",
+            Tool::Round => "Round it",
         }
     }
 
@@ -79,6 +83,10 @@ impl Tool {
                  where it goes, measured from the edges as you would mark it. It goes right \
                  through."
             }
+            Tool::Round => {
+                "Round the edges over, as a round-over bit or sandpaper would, so they are kind \
+                 to hands. Pick which edges and how round."
+            }
         }
     }
 }
@@ -101,6 +109,8 @@ pub enum Outcome {
         at: (f64, f64, f64),
         diameter_mm: f64,
     },
+    /// Round these edges of the part over by this radius (mm).
+    Round { edges: Edges, radius_mm: f64 },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -131,8 +141,10 @@ pub struct TaskPanel {
     pub centre: (f64, f64),
     /// Where a drag on the view began, on the bench top (mm), while it lasts.
     pub drag_from: Option<(f64, f64)>,
-    /// The part a hole goes into (its top), for "Drill a hole".
+    /// The part a hole goes into or whose edges are rounded (its box).
     pub top: Option<Top>,
+    /// Which edges "Round over" takes.
+    pub edges: Edges,
     /// Why the last attempt was refused, if it was (S7.5: what, why, what to do).
     pub refused: Option<String>,
 }
@@ -140,6 +152,18 @@ pub struct TaskPanel {
 /// What a hole panel says with no part to go into.
 const NOTHING_TO_DRILL: &str =
     "There is no part to drill yet: draw the outline and make it solid first.";
+
+/// What a round-over panel says with no part.
+const NOTHING_TO_ROUND: &str =
+    "There is no part to round over yet: draw the outline and make it solid first.";
+
+/// The round-over a panel starts with: a small bit's 3 mm, or 1/8 in.
+pub fn round_default(system: System) -> f64 {
+    match system {
+        System::Metric => 3.0,
+        System::Imperial => 3.175,
+    }
+}
 
 /// The hole a panel starts with: a wood screw's clearance, 5 mm, or 3/16 in.
 pub fn hole_default(system: System) -> f64 {
@@ -207,8 +231,20 @@ impl TaskPanel {
             centre: (0.0, 0.0),
             drag_from: None,
             top: None,
+            edges: Edges::Top,
             refused: None,
         }
+    }
+
+    /// "Round over" on the part whose box is `top`: its top edges, 3 mm (1/8 in).
+    pub fn round(top: Top, system: System) -> Self {
+        let mut panel = Self::with_rows(
+            Tool::Round,
+            system,
+            &[("radius", "How round (the radius)", round_default(system))],
+        );
+        panel.top = Some(top);
+        panel
     }
 
     /// "Drill a hole" into the part whose top is `top`: 5 mm (3/16 in) across, in the middle of
@@ -301,8 +337,9 @@ impl TaskPanel {
                 ],
             ),
             Tool::Solid => Self::with_rows(tool, system, &[("height", "Height", h)]),
-            // With no part to go into, a hole panel has nothing to ask ([`TaskPanel::hole`]).
-            Tool::Sizes | Tool::Hole => Self::with_rows(tool, system, &[]),
+            // With no part, a hole or round-over panel has nothing to ask ([`TaskPanel::hole`],
+            // [`TaskPanel::round`]).
+            Tool::Sizes | Tool::Hole | Tool::Round => Self::with_rows(tool, system, &[]),
         }
     }
 
@@ -384,6 +421,11 @@ impl TaskPanel {
                 })
             }
             (Tool::Hole, []) => Err(NOTHING_TO_DRILL.into()),
+            (Tool::Round, [radius]) if self.top.is_some() => Ok(Outcome::Round {
+                edges: self.edges,
+                radius_mm: *radius,
+            }),
+            (Tool::Round, _) => Err(NOTHING_TO_ROUND.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -400,6 +442,20 @@ impl TaskPanel {
         );
         ui.add(egui::Label::new(RichText::new(self.tool.lead()).size(11.0).color(p.muted)).wrap());
         ui.add_space(8.0);
+        if self.tool == Tool::Round && self.top.is_some() {
+            ui.label(
+                RichText::new("Which edges")
+                    .size(11.0)
+                    .strong()
+                    .color(p.ink),
+            );
+            ui.horizontal(|ui| {
+                for which in Edges::ALL {
+                    ui.selectable_value(&mut self.edges, which, which.words());
+                }
+            });
+            ui.add_space(4.0);
+        }
         let system = self.system;
         for row in &mut self.rows {
             ui.label(RichText::new(&row.label).size(11.0).strong().color(p.ink));
@@ -415,6 +471,7 @@ impl TaskPanel {
         if empty {
             let why = match self.tool {
                 Tool::Hole => NOTHING_TO_DRILL,
+                Tool::Round => NOTHING_TO_ROUND,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
             ui.label(RichText::new(why).size(13.0).color(p.ink));
@@ -561,6 +618,20 @@ pub fn paint_preview(
             label(rim + vec2(34.0, 0.0), diameter, " hole");
         }
     }
+    if let (Some(top), Ok(Outcome::Round { edges, radius_mm })) = (&panel.top, panel.outcome()) {
+        // The edges it takes, heavy, as a pencil line along each one before the bit goes in.
+        let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+        let mut first = None;
+        for [a, b] in edge_segments(top, edges) {
+            if let (Some(a), Some(b)) = (to_screen(a), to_screen(b)) {
+                painter.line_segment([a, b], heavy);
+                first.get_or_insert(a + (b - a) / 2.0);
+            }
+        }
+        if let Some(at) = first {
+            label(at + vec2(0.0, 16.0), radius_mm, " round");
+        }
+    }
 }
 
 /// Shows `panel` in a fixed area at the top left of `canvas` (attached to the ribbon above it,
@@ -666,7 +737,37 @@ mod tests {
             min: (-150.0, -100.0),
             max: (150.0, 100.0),
             z: 18.0,
+            base: 0.0,
         }
+    }
+
+    #[test]
+    fn a_round_over_panel_starts_on_the_top_edges_with_a_small_bit() {
+        let mut m = TaskPanel::round(board_top(), System::Metric);
+        assert_eq!(texts(&m), ["3 mm"]);
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Round {
+                edges: Edges::Top,
+                radius_mm: 3.0
+            })
+        );
+        m.edges = Edges::All;
+        m.rows[0].text = "6 mm".into();
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Round {
+                edges: Edges::All,
+                radius_mm: 6.0
+            })
+        );
+        let i = TaskPanel::round(board_top(), System::Imperial);
+        assert_eq!(i.rows[0].text, system::show(3.175, System::Imperial));
+        assert_eq!(
+            TaskPanel::new(Tool::Round, System::Metric).outcome(),
+            Err(NOTHING_TO_ROUND.to_string()),
+            "no part, nothing to ask"
+        );
     }
 
     #[test]

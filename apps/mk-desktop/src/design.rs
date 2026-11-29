@@ -391,7 +391,40 @@ impl Design {
             min: (lo[0], lo[1]),
             max: (hi[0], hi[1]),
             z: hi[2],
+            base: lo[2],
         })
+    }
+
+    /// "Round over": rounds `which` edges of the newest part by `radius_mm`, as a router's
+    /// round-over bit would, one undo step. The radius is a named size ("roundover", then
+    /// "roundover2"). A
+    /// radius too big for the part is refused by the kernel, which names the largest that fits.
+    pub fn round_over(&mut self, which: Edges, radius_mm: f64) -> Result<(), String> {
+        let top = self
+            .top()
+            .ok_or_else(|| "there is no part to round over".to_string())?;
+        // Not "round": that is a function of the engine's expressions, so no size may take it.
+        let radius = free_name(&self.size_names(), "roundover");
+        let feature = self.free_feature_name(ROUND_LABEL);
+        let points: Vec<[f64; 3]> = edge_segments(&top, which)
+            .iter()
+            .map(|[a, b]| [(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0])
+            .collect();
+        self.run_group(
+            ROUND_LABEL,
+            &[
+                size_param(&radius, radius_mm, "Round-over radius"),
+                (
+                    "solid.fillet",
+                    serde_json::json!({
+                        "body": top.body,
+                        "radius": radius,
+                        "edges": points,
+                        "name": feature
+                    }),
+                ),
+            ],
+        )
     }
 
     /// A feature name not taken yet: `base`, then "`base` 2", "`base` 3".
@@ -1008,6 +1041,58 @@ pub struct Top {
     pub max: (f64, f64),
     /// How high its top is.
     pub z: f64,
+    /// How high its bottom is.
+    pub base: f64,
+}
+
+/// The undo step a round-over makes, the same words as its panel's heading.
+pub const ROUND_LABEL: &str = "Round over";
+
+/// Which edges of a part a round-over takes, in a maker's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edges {
+    /// The four edges round its top: the ones a hand runs along.
+    Top,
+    /// Every edge, top, bottom and the upright corners.
+    All,
+    /// The four upright corners.
+    Upright,
+}
+
+impl Edges {
+    /// Every choice, in the panel's order.
+    pub const ALL: [Edges; 3] = [Edges::Top, Edges::Upright, Edges::All];
+
+    /// The choice in the panel.
+    pub fn words(self) -> &'static str {
+        match self {
+            Edges::Top => "The top edges",
+            Edges::Upright => "The corners",
+            Edges::All => "Every edge",
+        }
+    }
+}
+
+/// The straight edges of a part's box that `which` names, each by its two ends (mm).
+pub fn edge_segments(top: &Top, which: Edges) -> Vec<[(f64, f64, f64); 2]> {
+    let corners = [
+        (top.min.0, top.min.1),
+        (top.max.0, top.min.1),
+        (top.max.0, top.max.1),
+        (top.min.0, top.max.1),
+    ];
+    let ring = |z: f64| {
+        (0..4).map(move |i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            [(a.0, a.1, z), (b.0, b.1, z)]
+        })
+    };
+    let upright = corners.map(|(x, y)| [(x, y, top.base), (x, y, top.z)]);
+    match which {
+        Edges::Top => ring(top.z).collect(),
+        Edges::Upright => upright.to_vec(),
+        Edges::All => ring(top.z).chain(ring(top.base)).chain(upright).collect(),
+    }
 }
 
 /// The `parameters.add` step for a named length.
@@ -1245,6 +1330,81 @@ mod tests {
         d.drill((100.0, 0.0, top.z), 6.0).expect("drills again");
         assert!(d.sizes().iter().any(|s| s.name == "hole2"));
         assert!(d.session.doc.features.iter().any(|f| f.name == "Hole 2"));
+    }
+
+    /// A board 300 x 200 x 18 mm, made the journey's way.
+    fn board() -> Design {
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 300.0, 200.0).expect("draws");
+        d.make_solid(18.0).expect("pulls up");
+        d
+    }
+
+    #[test]
+    fn the_edges_of_a_part_are_named_the_way_a_maker_picks_them() {
+        let top = board().top().expect("a part");
+        assert!(top.base.abs() < 1e-6, "{top:?}");
+        let count = |which| edge_segments(&top, which).len();
+        assert_eq!(
+            (count(Edges::Top), count(Edges::Upright), count(Edges::All)),
+            (4, 4, 12)
+        );
+        for [a, b] in edge_segments(&top, Edges::Top) {
+            assert!(
+                (a.2 - top.z).abs() < 1e-9 && (b.2 - top.z).abs() < 1e-9,
+                "on the top"
+            );
+        }
+        let corners = edge_segments(&top, Edges::Upright);
+        assert_eq!(
+            corners[0],
+            [(-150.0, -100.0, top.base), (-150.0, -100.0, top.z)]
+        );
+    }
+
+    /// Rounding the upright corners takes out four exact quarter-round prisms; the top edges take
+    /// out their section along the edges, mitred where they meet; a radius too big for the board
+    /// is refused and changes nothing. Each is one undo step, its radius a named size.
+    #[test]
+    fn round_over_takes_off_what_a_router_would() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        // The cross-section a round-over of radius r takes off one edge.
+        let section = |r: f64| (1.0 - std::f64::consts::FRAC_PI_4) * r * r;
+
+        let mut d = board();
+        let steps = d.session.undo.len();
+        d.round_over(Edges::Upright, 20.0)
+            .expect("rounds the corners");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        assert_eq!(d.undo_label(), Some(ROUND_LABEL));
+        assert_eq!(ROUND_LABEL, crate::tools::Tool::Round.heading());
+        let taken = board_mm3 - volume(&mut d);
+        assert!((taken - 4.0 * section(20.0) * 18.0).abs() < 1.0, "{taken}");
+        let round = d
+            .sizes()
+            .into_iter()
+            .find(|s| s.name == "roundover")
+            .expect("named");
+        assert_eq!((round.mm, round.note.as_str()), (20.0, "Round-over radius"));
+
+        let mut d = board();
+        d.round_over(Edges::Top, 3.0).expect("rounds the top edges");
+        let taken = board_mm3 - volume(&mut d);
+        // Along the 1000 mm of edge, less what the mitres at the four corners save.
+        let (most, least) = (section(3.0) * 1000.0, section(3.0) * (1000.0 - 8.0 * 3.0));
+        assert!(
+            taken < most + 0.5 && taken > least,
+            "{taken} not in {least}..{most}"
+        );
+
+        let mut d = board();
+        let steps = d.session.undo.len();
+        let why = d
+            .round_over(Edges::All, 10.0)
+            .expect_err("10 + 10 is more than 18");
+        assert!(why.contains("solid.fillet"), "{why}");
+        assert_eq!(d.session.undo.len(), steps, "nothing changed");
+        assert!((volume(&mut d) - board_mm3).abs() < 1.0);
     }
 
     #[test]

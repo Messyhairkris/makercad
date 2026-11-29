@@ -421,15 +421,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Make",
             Act::OpenTool(crate::tools::Tool::Hole),
         )),
-        later(
+        on_design(cmd(
             "make.round",
             "Round over",
             "Fillet",
             "round corners edges soften radius smooth",
             "Make",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Round),
+        )),
         later(
             "make.bevel",
             "Bevel",
