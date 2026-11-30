@@ -42,7 +42,13 @@ pub enum Tool {
     Circle,
     /// An outline of straight sides through corners clicked one by one.
     Shape,
+    /// What the project is called and what it is for: the journey's first question, asked
+    /// over the canvas (doc 19 S10.1).
+    Intent,
 }
+
+/// The goal Enter keeps when nothing was typed (S10.4: every question has a default).
+pub const DEFAULT_GOAL: &str = "Something to make";
 
 impl Tool {
     /// The panel's heading, the same words as the step that opens it.
@@ -55,6 +61,7 @@ impl Tool {
             Tool::Round => crate::design::ROUND_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
+            Tool::Intent => "What it is for",
         }
     }
 
@@ -66,6 +73,7 @@ impl Tool {
             Tool::Sizes => "Change it",
             Tool::Hole => "Drill it",
             Tool::Round => "Round it",
+            Tool::Intent => "Keep it",
         }
     }
 
@@ -100,6 +108,10 @@ impl Tool {
             Tool::Shape => {
                 "Click each corner on the grid in turn (they snap to it); the last one joins back \
                  to the first. Three corners make a triangle; an L or a bracket takes six."
+            }
+            Tool::Intent => {
+                "Give it a name and say in a line what it is for. Enter keeps what is here; \
+                 you can change either at any time from the rail."
             }
         }
     }
@@ -139,6 +151,8 @@ pub enum Outcome {
     },
     /// Draw a closed outline of straight sides through these corners (mm), in order.
     Shape { corners: Vec<(f64, f64)> },
+    /// The project is called `name` and is for `goal`.
+    Intent { name: String, goal: String },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -191,6 +205,9 @@ pub struct TaskPanel {
     pub corners: Vec<(f64, f64)>,
     /// Where the pointer is over the drawing level (mm, snapped): the next corner's place.
     pub next: Option<(f64, f64)>,
+    /// "What it is for": the name and the goal as typed.
+    pub name_text: String,
+    pub goal_text: String,
 }
 
 /// What a shape panel says until it has enough corners to close.
@@ -317,7 +334,17 @@ impl TaskPanel {
             pull: Pull::NewPart,
             corners: Vec::new(),
             next: None,
+            name_text: String::new(),
+            goal_text: String::new(),
         }
+    }
+
+    /// "What it is for", filled with the project's name and goal as they are now.
+    pub fn intent(name: &str, goal: &str, system: System) -> Self {
+        let mut panel = Self::with_rows(Tool::Intent, system, &[]);
+        panel.name_text = name.to_string();
+        panel.goal_text = goal.to_string();
+        panel
     }
 
     /// A click at `p` (mm on the drawing level) adds a corner there, snapped to the grid. A click
@@ -533,7 +560,7 @@ impl TaskPanel {
             // With no part, a hole or round-over panel has nothing to ask ([`TaskPanel::hole`],
             // [`TaskPanel::round`]).
             // A shape's sizes are its corners, clicked on the view.
-            Tool::Sizes | Tool::Hole | Tool::Round | Tool::Shape => {
+            Tool::Sizes | Tool::Hole | Tool::Round | Tool::Shape | Tool::Intent => {
                 Self::with_rows(tool, system, &[])
             }
         }
@@ -592,6 +619,17 @@ impl TaskPanel {
                 corners: self.corners.clone(),
             }),
             (Tool::Shape, []) => Err(TOO_FEW_CORNERS.into()),
+            // Nothing typed keeps a sensible answer: the name it has, a plain goal.
+            (Tool::Intent, []) => {
+                let or = |text: &str, default: &str| match text.trim() {
+                    "" => default.to_string(),
+                    t => t.to_string(),
+                };
+                Ok(Outcome::Intent {
+                    name: or(&self.name_text, "My project"),
+                    goal: or(&self.goal_text, DEFAULT_GOAL),
+                })
+            }
             (Tool::Sizes, _) => Ok(Outcome::Sizes(
                 self.rows
                     .iter()
@@ -767,8 +805,36 @@ impl TaskPanel {
             quantity::confirm_on_leave(&response, &mut row.text, system);
             quantity::say(ui, p, &row.text, system);
         }
-        // A shape has no boxes: its corners are its answer.
-        let empty = self.rows.is_empty() && self.tool != Tool::Shape;
+        // A shape has no boxes: its corners are its answer. "What it is for" has words.
+        let empty = self.rows.is_empty() && !matches!(self.tool, Tool::Shape | Tool::Intent);
+        if self.tool == Tool::Intent {
+            ui.label(
+                RichText::new("What it's called")
+                    .size(11.0)
+                    .strong()
+                    .color(p.ink),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name_text)
+                    .desired_width(ui.available_width())
+                    .hint_text("My project")
+                    .font(egui::FontId::proportional(13.0)),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("What it is for")
+                    .size(11.0)
+                    .strong()
+                    .color(p.ink),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.goal_text)
+                    .desired_width(ui.available_width())
+                    .hint_text("A small shelf for the spice jars, on the kitchen wall")
+                    .font(egui::FontId::proportional(13.0)),
+            );
+            ui.add_space(4.0);
+        }
         if self.tool == Tool::Shape {
             let said = match self.corners.len() {
                 0 => "No corners yet: click the first one on the grid.".to_string(),
@@ -1200,6 +1266,29 @@ mod tests {
             TaskPanel::new(Tool::Hole, System::Metric).outcome(),
             Err(NOTHING_TO_DRILL.to_string()),
             "no part, nothing to ask"
+        );
+    }
+
+    /// "What it is for" keeps what is typed, trimmed; Enter through it untouched keeps the name
+    /// it has and a plain goal, so the question never blocks (S10.4).
+    #[test]
+    fn what_it_is_for_has_a_default_enter_keeps() {
+        let m = TaskPanel::intent("Spice rack", "", System::Metric);
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Intent {
+                name: "Spice rack".into(),
+                goal: DEFAULT_GOAL.into()
+            })
+        );
+        let mut m = TaskPanel::intent("", "", System::Metric);
+        m.goal_text = "  A shelf for the hall  ".into();
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Intent {
+                name: "My project".into(),
+                goal: "A shelf for the hall".into()
+            })
         );
     }
 

@@ -578,6 +578,10 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
+                        tools::Tool::Intent => {
+                            let goal = design.about.clone().unwrap_or_default();
+                            Some(tools::TaskPanel::intent(&design.name, &goal, system))
+                        }
                         tools::Tool::Outline
                         | tools::Tool::Circle
                         | tools::Tool::Shape
@@ -911,11 +915,23 @@ impl MakerApp {
                 self.help_open = true;
                 None
             }
+            // The journey is not a screen (doc 19 S10.1): a new project opens on its canvas at
+            // once, and the first question is asked there, over it, in a task panel whose
+            // answer Enter accepts. The rest are asked at their own steps.
             HomeAction::StartNew => {
-                let quest = self.new_quest();
-                self.quest = Some(quest);
-                self.screen = Screen::Quest;
-                None
+                self.quest = Some(self.new_quest());
+                let text = self.create_project(true);
+                if self.screen == Screen::Design {
+                    let name = self.design.as_ref().map(|d| d.name.clone());
+                    self.task = Some(tools::TaskPanel::intent(
+                        name.as_deref().unwrap_or(""),
+                        "",
+                        self.units_now().system(),
+                    ));
+                    None
+                } else {
+                    Some((text, now + 8.0))
+                }
             }
             HomeAction::KeepGoing if !self.listed.is_empty() => {
                 Some((self.open_project(0), now + 6.0))
@@ -1025,13 +1041,9 @@ impl MakerApp {
     /// What the open project knows, for the Project rail and the step strip (doc 19 S5.3).
     fn facts(&self) -> journey::Facts {
         let design = self.design.as_ref();
-        let goal = self
-            .project
-            .as_ref()
-            .is_some_and(|p| !p.intent.goal.trim().is_empty());
-        let about = design
-            .and_then(|d| d.about.as_deref())
-            .is_some_and(|a| !a.trim().is_empty());
+        let said = |text: &str| !text.trim().is_empty() && text != project_file::UNSTATED_GOAL;
+        let goal = self.project.as_ref().is_some_and(|p| said(&p.intent.goal));
+        let about = design.and_then(|d| d.about.as_deref()).is_some_and(said);
         journey::Facts {
             intent: goal || about,
             outline: design.is_some_and(design::Design::has_outline),
@@ -1181,7 +1193,7 @@ impl MakerApp {
                                 tools::Tool::Hole => hole_click(design, task, &view),
                                 tools::Tool::Round => edge_click(design, task, &view),
                                 tools::Tool::Shape => corner_click(design, task, &view),
-                                tools::Tool::Solid | tools::Tool::Sizes => {}
+                                tools::Tool::Solid | tools::Tool::Sizes | tools::Tool::Intent => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
@@ -1280,6 +1292,16 @@ impl MakerApp {
                 diameter_mm,
             } => design.draw_circle_at(centre, diameter_mm, level),
             tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, level),
+            // What it is for: the title block changes at once (S10.9); the project keeps it.
+            tools::Outcome::Intent { name, goal } => {
+                design.name = name.clone();
+                design.about = Some(goal.clone());
+                if let Some(project) = self.project.as_mut() {
+                    project.intent.name = name;
+                    project.intent.goal = goal;
+                }
+                Ok(())
+            }
         };
         match result {
             Ok(()) => self.task = None,
@@ -1691,7 +1713,8 @@ impl MakerApp {
             Ok(design) => design,
             Err(e) => return format!("Not made: the empty design did not start ({e})."),
         };
-        design.about = Some(project.intent.goal.clone());
+        design.about = (project.intent.goal != project_file::UNSTATED_GOAL)
+            .then(|| project.intent.goal.clone());
         let saved = design
             .design_bytes()
             .and_then(|bytes| project.save(&self.projects_dir, &bytes));

@@ -150,11 +150,15 @@ pub struct Project {
     pub others: Vec<(String, Vec<u8>)>,
 }
 
+/// The goal a project keeps until the maker says one (the file needs some goal): it does not
+/// count as having said what the project is for.
+pub const UNSTATED_GOAL: &str = "A design made in MakerCAD";
+
 impl Project {
     /// A new project for a design called `name` (an example's name and its line as the goal).
     pub fn new(name: &str, goal: &str) -> Result<Self, String> {
         let goal = if goal.trim().is_empty() {
-            "A design made in MakerCAD"
+            UNSTATED_GOAL
         } else {
             goal
         };

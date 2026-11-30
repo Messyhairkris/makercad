@@ -169,8 +169,8 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Say what it is for",
             of("this project"),
             "so every later step, and Sancho, know what you are aiming at.",
+            Some(Act::OpenTool(Tool::Intent)),
             None,
-            Some("P2"),
         ));
     }
     // The first two steps *are* the tools (S10.5): the button opens the real one.
@@ -363,14 +363,18 @@ mod tests {
 
     #[test]
     fn a_step_without_its_command_says_when_it_comes() {
-        for f in [
-            facts(false, false, false),
-            facts(true, true, false),
-            facts(true, true, true),
-        ] {
+        for f in [facts(true, true, false), facts(true, true, true)] {
             let s = next_step("x", &f).unwrap();
             assert!(s.act.is_none() && s.comes_in.is_some(), "{f:?}");
         }
+    }
+
+    /// The first question is asked over the canvas (S10.1): its step opens its panel.
+    #[test]
+    fn saying_what_it_is_for_opens_its_panel() {
+        let s = next_step("x", &facts(false, false, false)).unwrap();
+        assert_eq!(s.act, Some(Act::OpenTool(Tool::Intent)));
+        assert!(s.comes_in.is_none());
     }
 
     /// The journey runs the tools (S10.5): the first two steps open them, and say no "comes in".
