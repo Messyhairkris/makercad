@@ -308,6 +308,15 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Project",
             Act::Workshop,
         ),
+        on_design(cmd(
+            "stock.material",
+            "What it's made of",
+            "Physical material",
+            "material made of wood plywood ply pine oak mdf acrylic pla petg steel aluminium \
+             aluminum metal plastic weight heavy how heavy weigh",
+            "Design",
+            Act::OpenTool(crate::tools::Tool::Material),
+        )),
         cmd(
             "app.intent",
             "Finish the project",

@@ -416,6 +416,68 @@ impl Design {
         done
     }
 
+    /// "What it's made of": the newest part becomes `kind` (doc 20), one undo step. A kind
+    /// SolidCraft has built in is assigned as it is; another is made in the design first
+    /// (`material.create`, its typical density and colour), once. The part's mass and its look
+    /// then come from SolidCraft.
+    pub fn make_of(&mut self, kind: &crate::materials::Kind) -> Result<(), String> {
+        let top = self
+            .top()
+            .ok_or_else(|| "there is no part to say the material of".to_string())?;
+        let mut steps = Vec::new();
+        let defined = self
+            .session
+            .doc
+            .user_materials
+            .iter()
+            .any(|m| m.name.eq_ignore_ascii_case(kind.name));
+        if !kind.built_in && !defined {
+            let [r, g, b] = kind.color;
+            steps.push((
+                "material.create",
+                serde_json::json!({
+                    "name": kind.name,
+                    "density_g_cm3": kind.density,
+                    "color": format!("#{r:02x}{g:02x}{b:02x}")
+                }),
+            ));
+        }
+        steps.push((
+            "material.assign",
+            serde_json::json!({"bodies": [top.body], "material": kind.name}),
+        ));
+        self.run_group(MATERIAL_LABEL, &steps)
+    }
+
+    /// The newest part's volume (mm³) and mass (g) as SolidCraft measures them with its
+    /// material, and that material's name.
+    pub fn weigh(&mut self) -> Option<Weighed> {
+        let body = self.top()?.body;
+        let measured = self
+            .session
+            .execute("inspect.measure", &serde_json::json!({}))
+            .ok()?;
+        let b = measured
+            .get("bodies")?
+            .as_array()?
+            .iter()
+            .find(|b| b.get("name").and_then(Value::as_str) == Some(body.as_str()))?;
+        Some(Weighed {
+            volume_mm3: b.get("volume_mm3")?.as_f64()?,
+            mass_g: b.get("mass_g").and_then(Value::as_f64),
+            material: b.get("material")?.as_str()?.to_string(),
+        })
+    }
+
+    /// Whether any part has been said to be made of something (not SolidCraft's default).
+    pub fn has_material(&self) -> bool {
+        self.session
+            .doc
+            .materials
+            .values()
+            .any(|m| !m.eq_ignore_ascii_case(solidcraft_doc::DEFAULT_MATERIAL))
+    }
+
     /// How high the last outline was drawn (mm): 0 on the bench, a part's top height on it.
     /// "Make it solid" starts from adding onto the part when the outline is on one.
     pub fn outline_z(&self) -> f64 {
@@ -1327,6 +1389,19 @@ pub const CIRCLE_LABEL: &str = "Draw a circle";
 /// The undo step a shape from points makes, the same words as its panel's heading.
 pub const SHAPE_LABEL: &str = "Draw a shape";
 
+/// The undo step choosing a part's material makes, the same words as its panel's heading.
+pub const MATERIAL_LABEL: &str = "What it's made of";
+
+/// A part as SolidCraft weighs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Weighed {
+    pub volume_mm3: f64,
+    /// Its mass (g), when it has a volume.
+    pub mass_g: Option<f64>,
+    /// Its material's name ("Default" until one is chosen).
+    pub material: String,
+}
+
 /// The undo step a round-over makes, the same words as its panel's heading.
 pub const ROUND_LABEL: &str = "Round over";
 
@@ -1889,6 +1964,44 @@ mod tests {
         assert!(why.contains("solid.fillet"), "{why}");
         assert_eq!(d.session.undo.len(), steps, "nothing changed");
         assert!((volume(&mut d) - board_mm3).abs() < 1.0);
+    }
+
+    /// Saying what the board is made of gives it SolidCraft's mass for that material at once,
+    /// as one undo step; a kind SolidCraft lacks is made in the design once, and one it has is
+    /// used as it is.
+    #[test]
+    fn a_part_made_of_a_kind_weighs_its_volume_times_the_density() {
+        let mut d = board();
+        assert!(!d.has_material());
+        let start = d.weigh().expect("measured");
+        assert_eq!(start.material, solidcraft_doc::DEFAULT_MATERIAL);
+        let cm3 = 300.0 * 200.0 * 18.0 / 1000.0;
+
+        let steps = d.session.undo.len();
+        let ply = crate::materials::kind("Birch plywood").expect("in the catalogue");
+        d.make_of(ply).expect("assigns");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        assert_eq!(d.undo_label(), Some(MATERIAL_LABEL));
+        let w = d.weigh().expect("measured");
+        assert_eq!(w.material, "Birch plywood");
+        let g = w.mass_g.expect("a mass");
+        assert!((g - cm3 * 0.68).abs() < 0.5, "{g}");
+        assert!(d.has_material());
+
+        let oak = crate::materials::kind("Oak").expect("in the catalogue");
+        d.make_of(oak).expect("assigns a built-in");
+        let g = d.weigh().and_then(|w| w.mass_g).expect("a mass");
+        assert!((g - cm3 * 0.75).abs() < 0.5, "{g}");
+
+        d.make_of(ply).expect("back to ply, not made twice");
+        let made = d
+            .session
+            .doc
+            .user_materials
+            .iter()
+            .filter(|m| m.name == "Birch plywood")
+            .count();
+        assert_eq!(made, 1);
     }
 
     /// An L clicked corner by corner and made solid is exactly that L: its area times its

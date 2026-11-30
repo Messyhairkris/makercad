@@ -182,6 +182,12 @@ pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+/// A material's own colour, for its swatch (doc 20): data about the stuff, not one of the
+/// interface's roles, so it is the same in every look.
+pub const fn material_swatch(rgb: [u8; 3]) -> Color32 {
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
 /// Sets egui's colours, corners and text sizes for `look`.
 pub fn apply(ctx: &egui::Context, look: Look) {
     let p = look.palette();

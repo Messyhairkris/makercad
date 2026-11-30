@@ -17,6 +17,7 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{edge_segments, Edges, PickedEdge, Pull, Size, Top};
+use crate::materials::{self, Kind};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
 use crate::theme::{self, Palette};
@@ -45,6 +46,8 @@ pub enum Tool {
     /// What the project is called and what it is for: the journey's first question, asked
     /// over the canvas (doc 19 S10.1).
     Intent,
+    /// What the part is made of (doc 20): a kind from the starter catalogue.
+    Material,
 }
 
 /// The goal Enter keeps when nothing was typed (S10.4: every question has a default).
@@ -62,6 +65,7 @@ impl Tool {
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
+            Tool::Material => crate::design::MATERIAL_LABEL,
         }
     }
 
@@ -74,6 +78,7 @@ impl Tool {
             Tool::Hole => "Drill it",
             Tool::Round => "Round it",
             Tool::Intent => "Keep it",
+            Tool::Material => "Make it of this",
         }
     }
 
@@ -112,6 +117,10 @@ impl Tool {
             Tool::Intent => {
                 "Give it a name and say in a line what it is for. Enter keeps what is here; \
                  you can change either at any time from the rail."
+            }
+            Tool::Material => {
+                "Pick what the part is cut or printed from. Its look and its weight follow at \
+                 once, and the cut list and the checks will use it."
             }
         }
     }
@@ -153,6 +162,8 @@ pub enum Outcome {
     Shape { corners: Vec<(f64, f64)> },
     /// The project is called `name` and is for `goal`.
     Intent { name: String, goal: String },
+    /// The part is made of this kind (doc 20).
+    Material { kind: &'static Kind },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -208,6 +219,51 @@ pub struct TaskPanel {
     /// "What it is for": the name and the goal as typed.
     pub name_text: String,
     pub goal_text: String,
+    /// "What it's made of": the kind picked, what the search box holds, and the part's volume
+    /// (mm³), so its weight shows before anything changes.
+    pub kind: Option<&'static Kind>,
+    pub search_text: String,
+    pub volume_mm3: Option<f64>,
+}
+
+/// What a material panel says with no part.
+pub const NOTHING_TO_MAKE_OF: &str =
+    "There is no part to say the material of yet: draw the outline and make it solid first.";
+
+/// A material swatch: its colour, its name, picked or not. A click picks it.
+fn swatch(ui: &mut Ui, p: &Palette, kind: &Kind, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(128.0, 26.0), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    if on || response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(theme::radius::SMALL), p.chip);
+    }
+    let chip = egui::Rect::from_min_size(rect.min + vec2(4.0, 5.0), vec2(16.0, 16.0));
+    painter.rect(
+        chip,
+        CornerRadius::same(theme::radius::SMALL),
+        theme::material_swatch(kind.color),
+        Stroke::new(theme::line::HAIR, p.line),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        chip.right_center() + vec2(6.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        kind.name,
+        egui::FontId::proportional(theme::size::BODY),
+        p.ink,
+    );
+    if on {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::radius::SMALL),
+            Stroke::new(theme::line::EDGE, p.ink),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_text(format!(
+        "{} \u{b7} {:.2} g/cm\u{b3}",
+        kind.name, kind.density
+    ))
 }
 
 /// What a shape panel says until it has enough corners to close.
@@ -336,7 +392,81 @@ impl TaskPanel {
             next: None,
             name_text: String::new(),
             goal_text: String::new(),
+            kind: None,
+            search_text: String::new(),
+            volume_mm3: None,
         }
+    }
+
+    /// "What it's made of" for the part whose box is `top`, `volume_mm3` big, made of
+    /// `current` now: the kind it is already, or birch plywood to start (S10.4).
+    pub fn material(top: Top, volume_mm3: Option<f64>, current: &str, system: System) -> Self {
+        let mut panel = Self::with_rows(Tool::Material, system, &[]);
+        panel.kind = Some(materials::kind(current).unwrap_or_else(materials::default_kind));
+        panel.top = Some(top);
+        panel.volume_mm3 = volume_mm3;
+        panel
+    }
+
+    /// What the part would weigh in the kind picked, as a person reads it.
+    pub fn weight_words(&self) -> Option<String> {
+        let (kind, mm3) = (self.kind?, self.volume_mm3?);
+        Some(format!(
+            "This part: about {} in {}.",
+            materials::say_weight(materials::weight_kg(mm3, kind.density)),
+            kind.name.to_lowercase()
+        ))
+    }
+
+    /// The kinds picked from: the swatch grid, as the search box narrows it.
+    fn material_choices(&mut self, ui: &mut Ui, p: &Palette) {
+        ui.add(
+            egui::TextEdit::singleline(&mut self.search_text)
+                .desired_width(ui.available_width())
+                .hint_text("Search: ply, pine, filament, steel")
+                .font(egui::FontId::proportional(13.0)),
+        );
+        ui.add_space(4.0);
+        let found = materials::search(&self.search_text);
+        if found.is_empty() {
+            ui.label(
+                RichText::new("Nothing by that name in the starter list yet.")
+                    .size(11.0)
+                    .color(p.muted),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .max_height(240.0)
+            .show(ui, |ui| {
+                let mut family = None;
+                for chunk in found.chunk_by(|a, b| a.family == b.family) {
+                    if family != Some(chunk[0].family) {
+                        family = Some(chunk[0].family);
+                        ui.label(
+                            RichText::new(chunk[0].family.words())
+                                .size(11.0)
+                                .strong()
+                                .color(p.muted),
+                        );
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for kind in chunk {
+                            let on = self.kind.is_some_and(|k| k.name == kind.name);
+                            if swatch(ui, p, kind, on).clicked() {
+                                self.kind = Some(kind);
+                                self.refused = None;
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some(words) = self.weight_words() {
+            ui.label(RichText::new(words).size(13.0).color(p.ink));
+        }
+        if let Some(kind) = self.kind {
+            ui.label(RichText::new(kind.note).size(11.0).color(p.muted));
+        }
+        ui.add_space(4.0);
     }
 
     /// "What it is for", filled with the project's name and goal as they are now.
@@ -560,9 +690,12 @@ impl TaskPanel {
             // With no part, a hole or round-over panel has nothing to ask ([`TaskPanel::hole`],
             // [`TaskPanel::round`]).
             // A shape's sizes are its corners, clicked on the view.
-            Tool::Sizes | Tool::Hole | Tool::Round | Tool::Shape | Tool::Intent => {
-                Self::with_rows(tool, system, &[])
-            }
+            Tool::Sizes
+            | Tool::Hole
+            | Tool::Round
+            | Tool::Shape
+            | Tool::Intent
+            | Tool::Material => Self::with_rows(tool, system, &[]),
         }
     }
 
@@ -619,6 +752,11 @@ impl TaskPanel {
                 corners: self.corners.clone(),
             }),
             (Tool::Shape, []) => Err(TOO_FEW_CORNERS.into()),
+            (Tool::Material, []) => match (self.kind, &self.top) {
+                (Some(kind), Some(_)) => Ok(Outcome::Material { kind }),
+                (_, None) => Err(NOTHING_TO_MAKE_OF.into()),
+                (None, _) => Err("Pick what it is made of.".into()),
+            },
             // Nothing typed keeps a sensible answer: the name it has, a plain goal.
             (Tool::Intent, []) => {
                 let or = |text: &str, default: &str| match text.trim() {
@@ -806,7 +944,12 @@ impl TaskPanel {
             quantity::say(ui, p, &row.text, system);
         }
         // A shape has no boxes: its corners are its answer. "What it is for" has words.
-        let empty = self.rows.is_empty() && !matches!(self.tool, Tool::Shape | Tool::Intent);
+        let empty = self.rows.is_empty()
+            && !matches!(self.tool, Tool::Shape | Tool::Intent)
+            && !(self.tool == Tool::Material && self.top.is_some());
+        if self.tool == Tool::Material && self.top.is_some() {
+            self.material_choices(ui, p);
+        }
         if self.tool == Tool::Intent {
             ui.label(
                 RichText::new("What it's called")
@@ -856,6 +999,7 @@ impl TaskPanel {
             let why = match self.tool {
                 Tool::Hole => NOTHING_TO_DRILL,
                 Tool::Round => NOTHING_TO_ROUND,
+                Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
             ui.label(RichText::new(why).size(13.0).color(p.ink));
@@ -1266,6 +1410,27 @@ mod tests {
             TaskPanel::new(Tool::Hole, System::Metric).outcome(),
             Err(NOTHING_TO_DRILL.to_string()),
             "no part, nothing to ask"
+        );
+    }
+
+    /// "What it's made of" starts on the kind the part is, or birch plywood, says the part's
+    /// weight in the kind picked before anything changes, and needs a part.
+    #[test]
+    fn the_material_panel_starts_on_a_kind_and_says_the_weight() {
+        let mm3 = Some(300.0 * 200.0 * 18.0);
+        let m = TaskPanel::material(board_top(), mm3, "Default", System::Metric);
+        assert_eq!(m.kind.map(|k| k.name), Some("Birch plywood"));
+        assert_eq!(
+            m.weight_words().as_deref(),
+            Some("This part: about 734 g in birch plywood.")
+        );
+        let mut m = TaskPanel::material(board_top(), mm3, "Oak", System::Metric);
+        assert_eq!(m.kind.map(|k| k.name), Some("Oak"));
+        m.kind = materials::kind("Steel");
+        assert!(matches!(m.outcome(), Ok(Outcome::Material { kind }) if kind.name == "Steel"));
+        assert_eq!(
+            TaskPanel::new(Tool::Material, System::Metric).outcome(),
+            Err(NOTHING_TO_MAKE_OF.to_string())
         );
     }
 

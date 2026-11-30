@@ -200,8 +200,8 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Choose what it's made of",
             String::from("for each part"),
             "so the cut list, the cost and the strength checks know the boards.",
+            Some(Act::OpenTool(Tool::Material)),
             None,
-            Some("P3"),
         ));
     }
     if !f.plan {
@@ -363,10 +363,18 @@ mod tests {
 
     #[test]
     fn a_step_without_its_command_says_when_it_comes() {
-        for f in [facts(true, true, false), facts(true, true, true)] {
-            let s = next_step("x", &f).unwrap();
-            assert!(s.act.is_none() && s.comes_in.is_some(), "{f:?}");
-        }
+        let f = facts(true, true, true);
+        let s = next_step("x", &f).unwrap();
+        assert!(s.act.is_none() && s.comes_in.is_some(), "{f:?}");
+    }
+
+    /// What it's made of is asked over the canvas too (doc 20): its step opens its panel.
+    #[test]
+    fn choosing_the_material_opens_its_panel() {
+        let s = next_step("x", &facts(true, true, false)).unwrap();
+        assert_eq!(s.stage, Stage::Material);
+        assert_eq!(s.act, Some(Act::OpenTool(Tool::Material)));
+        assert!(s.comes_in.is_none());
     }
 
     /// The first question is asked over the canvas (S10.1): its step opens its panel.

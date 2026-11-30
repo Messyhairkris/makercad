@@ -16,6 +16,7 @@ pub mod home;
 mod icon_data;
 pub mod icons;
 pub mod journey;
+pub mod materials;
 pub mod probe;
 pub mod project_file;
 pub mod quantity;
@@ -578,6 +579,15 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
+                        tools::Tool::Material => design.top().map(|top| {
+                            let weighed = design.weigh();
+                            tools::TaskPanel::material(
+                                top,
+                                weighed.as_ref().map(|w| w.volume_mm3),
+                                weighed.as_ref().map_or("", |w| w.material.as_str()),
+                                system,
+                            )
+                        }),
                         tools::Tool::Intent => {
                             let goal = design.about.clone().unwrap_or_default();
                             Some(tools::TaskPanel::intent(&design.name, &goal, system))
@@ -600,10 +610,10 @@ impl MakerApp {
                             self.screen = Screen::Design;
                         }
                         None => {
-                            let what = if tool == tools::Tool::Hole {
-                                "A hole goes into a part"
-                            } else {
-                                "Rounding over needs a part"
+                            let what = match tool {
+                                tools::Tool::Hole => "A hole goes into a part",
+                                tools::Tool::Material => "Saying what it's made of needs a part",
+                                _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
                                 format!("{what}: draw the outline and make it solid first."),
@@ -1048,6 +1058,7 @@ impl MakerApp {
             intent: goal || about,
             outline: design.is_some_and(design::Design::has_outline),
             body: design.is_some_and(design::Design::has_body),
+            material: design.is_some_and(design::Design::has_material),
             ..journey::Facts::default()
         }
     }
@@ -1193,7 +1204,10 @@ impl MakerApp {
                                 tools::Tool::Hole => hole_click(design, task, &view),
                                 tools::Tool::Round => edge_click(design, task, &view),
                                 tools::Tool::Shape => corner_click(design, task, &view),
-                                tools::Tool::Solid | tools::Tool::Sizes | tools::Tool::Intent => {}
+                                tools::Tool::Solid
+                                | tools::Tool::Sizes
+                                | tools::Tool::Intent
+                                | tools::Tool::Material => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
@@ -1292,6 +1306,8 @@ impl MakerApp {
                 diameter_mm,
             } => design.draw_circle_at(centre, diameter_mm, level),
             tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, level),
+            // What it's made of: the look and the weight change at once (S10.9, doc 20).
+            tools::Outcome::Material { kind } => design.make_of(kind),
             // What it is for: the title block changes at once (S10.9); the project keeps it.
             tools::Outcome::Intent { name, goal } => {
                 design.name = name.clone();
