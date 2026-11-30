@@ -26,10 +26,15 @@ finished program with Kris checking in remotely.** Next is the modelling tools, 
 way: each tool is what a step of the strip runs (S10.5), so "Draw the outline" opens the real sketch
 tool. The section "Where the program stands against this guide" at the end of doc 19 is the order.
 Built so far (2026-11-29): "Draw the outline" (typed, or dragged on the bench and snapped to the
-mat, with a dashed preview), "Circle" (dragged from its middle), "Make it solid", "Change a
-size", "Drill a hole" (click on the
-part's top, measured from its edges) and "Round over" (the top edges, the corners or every edge);
-each is one undo step, and every size given is a named size you can change later.
+mat, with a dashed preview), "Circle" (dragged from its middle), "Shape from points" (corners
+clicked one by one), each on the bench or on the part's top; "Make it solid" (a new part, added
+onto the part, or cut in as a pocket); "Change a size"; "Drill a hole" (click on the part's top,
+measured from its edges, sized for an M3 to M8 screw, right through or stopping short); "Round
+over" (the top edges, the corners, every edge, or edges clicked one by one). Each is one undo
+step, and every size given is a named size you can change later. Moving around the view is
+SolidCraft's and Fusion's (PM direction 2026-11-29: reuse SolidCraft's navigation and layout where
+the licence allows): a view cube, the Fusion mouse, zoom to the pointer, eased turns. Doc 19's
+item 2 has begun: "Start a project" opens the canvas at once and asks what it is for there.
 
 ## What to do first
 
