@@ -578,7 +578,10 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
-                        tools::Tool::Outline | tools::Tool::Circle | tools::Tool::Solid => {
+                        tools::Tool::Outline
+                        | tools::Tool::Circle
+                        | tools::Tool::Shape
+                        | tools::Tool::Solid => {
                             let top = design.top();
                             Some(
                                 tools::TaskPanel::new(tool, system)
@@ -1177,6 +1180,7 @@ impl MakerApp {
                                 }
                                 tools::Tool::Hole => hole_click(design, task, &view),
                                 tools::Tool::Round => edge_click(design, task, &view),
+                                tools::Tool::Shape => corner_click(design, task, &view),
                                 tools::Tool::Solid | tools::Tool::Sizes => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
@@ -1208,6 +1212,9 @@ impl MakerApp {
                         } else if drawing {
                             "drag: draw the outline \u{b7} right-drag: turn \u{b7} middle-drag: \
                              move \u{b7} scroll: zoom"
+                        } else if tool == Some(tools::Tool::Shape) {
+                            "click: the next corner \u{b7} drag: turn \u{b7} middle-drag: move \
+                             \u{b7} scroll: zoom"
                         } else if picking {
                             "click an edge: pick it (again: put it back) \u{b7} drag: turn \u{b7} \
                              middle-drag: move \u{b7} scroll: zoom"
@@ -1272,6 +1279,7 @@ impl MakerApp {
                 centre,
                 diameter_mm,
             } => design.draw_circle_at(centre, diameter_mm, level),
+            tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, level),
         };
         match result {
             Ok(()) => self.task = None,
@@ -1362,6 +1370,24 @@ fn hole_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui:
         .and_then(|at| design.on_plane(view.rect, at, z))
     {
         task.place(p);
+    }
+}
+
+/// The pointer over the view while "Shape from points" is open: where it lands on the drawing
+/// level is the next corner's place (shown), and a click puts a corner there.
+fn corner_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
+    let level = task.level;
+    task.point_at(
+        view.hover_pos()
+            .and_then(|at| design.on_plane(view.rect, at, level)),
+    );
+    if view.clicked_by(egui::PointerButton::Primary) {
+        if let Some(p) = view
+            .interact_pointer_pos()
+            .and_then(|at| design.on_plane(view.rect, at, level))
+        {
+            task.add_corner(p);
+        }
     }
 }
 

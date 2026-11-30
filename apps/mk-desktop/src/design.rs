@@ -390,6 +390,32 @@ impl Design {
         done
     }
 
+    /// "Shape from points": a closed outline of straight sides through `corners` (mm, in order)
+    /// on the level plane `z` mm up, one undo step. The corners are where they were clicked; the
+    /// shape has no named sizes yet.
+    pub fn draw_shape_at(&mut self, corners: &[(f64, f64)], z: f64) -> Result<(), String> {
+        if corners.len() < 3 {
+            return Err("a shape needs at least three corners".into());
+        }
+        let sketch = self.free_feature_name("Shape");
+        let points: Vec<[f64; 2]> = corners.iter().map(|c| [c.0, c.1]).collect();
+        let done = self.run_group(
+            SHAPE_LABEL,
+            &[
+                ("sketch.create", sketch_plane(&sketch, z)),
+                (
+                    "sketch.line",
+                    serde_json::json!({"points": points, "closed": true}),
+                ),
+                ("sketch.finish", serde_json::json!({})),
+            ],
+        );
+        if done.is_ok() {
+            self.outline_z = z;
+        }
+        done
+    }
+
     /// How high the last outline was drawn (mm): 0 on the bench, a part's top height on it.
     /// "Make it solid" starts from adding onto the part when the outline is on one.
     pub fn outline_z(&self) -> f64 {
@@ -1298,6 +1324,9 @@ pub struct Top {
 /// The undo step a drawn circle makes, the same words as its panel's heading.
 pub const CIRCLE_LABEL: &str = "Draw a circle";
 
+/// The undo step a shape from points makes, the same words as its panel's heading.
+pub const SHAPE_LABEL: &str = "Draw a shape";
+
 /// The undo step a round-over makes, the same words as its panel's heading.
 pub const ROUND_LABEL: &str = "Round over";
 
@@ -1860,6 +1889,33 @@ mod tests {
         assert!(why.contains("solid.fillet"), "{why}");
         assert_eq!(d.session.undo.len(), steps, "nothing changed");
         assert!((volume(&mut d) - board_mm3).abs() < 1.0);
+    }
+
+    /// An L clicked corner by corner and made solid is exactly that L: its area times its
+    /// height. The shape is one undo step; fewer than three corners are refused.
+    #[test]
+    fn a_shape_from_points_is_exactly_the_corners_clicked() {
+        let mut d = blank();
+        let steps = d.session.undo.len();
+        let l = [
+            (0.0, 0.0),
+            (200.0, 0.0),
+            (200.0, 50.0),
+            (50.0, 50.0),
+            (50.0, 150.0),
+            (0.0, 150.0),
+        ];
+        d.draw_shape_at(&l, 0.0).expect("draws the L");
+        assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
+        assert_eq!(d.undo_label(), Some(SHAPE_LABEL));
+        d.make_solid(18.0).expect("pulls up");
+        let area = 200.0 * 50.0 + 50.0 * 100.0;
+        assert!(
+            (volume(&mut d) - area * 18.0).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        assert!(d.draw_shape_at(&l[..2], 0.0).is_err());
     }
 
     /// An outline drawn on the part's top, made solid, is added onto that part as one piece, or

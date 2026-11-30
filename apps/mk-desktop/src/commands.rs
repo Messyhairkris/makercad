@@ -377,15 +377,15 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Sketch",
             Act::OpenTool(crate::tools::Tool::Circle),
         )),
-        later(
+        on_design(cmd(
             "sketch.line",
-            "Line",
-            "",
-            "straight edge",
+            "Shape from points",
+            "Line, polygon",
+            "straight edge line lines corners points polygon triangle shape freeform l-shape \
+             bracket gusset",
             "Sketch",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Shape),
+        )),
         later(
             "sketch.dimension",
             "Size",

@@ -159,9 +159,10 @@ fn parse_args() -> Result<Args, String> {
                     "hole" => mk_desktop::tools::Tool::Hole,
                     "round" => mk_desktop::tools::Tool::Round,
                     "circle" => mk_desktop::tools::Tool::Circle,
+                    "shape" => mk_desktop::tools::Tool::Shape,
                     _ => {
                         return Err(format!(
-                            "--tool outline, circle, solid, sizes, hole or round, not {v}"
+                            "--tool outline, circle, shape, solid, sizes, hole or round, not {v}"
                         ))
                     }
                 });

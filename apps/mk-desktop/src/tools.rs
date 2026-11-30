@@ -40,6 +40,8 @@ pub enum Tool {
     Round,
     /// A round outline on the bench top.
     Circle,
+    /// An outline of straight sides through corners clicked one by one.
+    Shape,
 }
 
 impl Tool {
@@ -52,13 +54,14 @@ impl Tool {
             Tool::Hole => crate::design::HOLE_LABEL,
             Tool::Round => crate::design::ROUND_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
+            Tool::Shape => crate::design::SHAPE_LABEL,
         }
     }
 
     /// What the panel's button says: the verb, so the button names what will happen (S7.3).
     pub fn verb(self) -> &'static str {
         match self {
-            Tool::Outline | Tool::Circle => "Draw it",
+            Tool::Outline | Tool::Circle | Tool::Shape => "Draw it",
             Tool::Solid => "Make it solid",
             Tool::Sizes => "Change it",
             Tool::Hole => "Drill it",
@@ -93,6 +96,10 @@ impl Tool {
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
                  grid), or type how wide it is. Enter keeps it; right-drag turns the view."
+            }
+            Tool::Shape => {
+                "Click each corner on the grid in turn (they snap to it); the last one joins back \
+                 to the first. Three corners make a triangle; an L or a bracket takes six."
             }
         }
     }
@@ -130,6 +137,8 @@ pub enum Outcome {
         centre: (f64, f64),
         diameter_mm: f64,
     },
+    /// Draw a closed outline of straight sides through these corners (mm), in order.
+    Shape { corners: Vec<(f64, f64)> },
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -178,7 +187,15 @@ pub struct TaskPanel {
     pub level: f64,
     /// What "Make it solid" makes of the outline.
     pub pull: Pull,
+    /// "Shape from points": the corners clicked so far (mm), in order.
+    pub corners: Vec<(f64, f64)>,
+    /// Where the pointer is over the drawing level (mm, snapped): the next corner's place.
+    pub next: Option<(f64, f64)>,
 }
+
+/// What a shape panel says until it has enough corners to close.
+pub const TOO_FEW_CORNERS: &str =
+    "A shape needs at least three corners. Click them on the grid, one after another.";
 
 /// What a round-over panel set to "The ones I click" says before any edge is clicked.
 pub const NOTHING_PICKED: &str =
@@ -298,7 +315,26 @@ impl TaskPanel {
             hover: None,
             level: 0.0,
             pull: Pull::NewPart,
+            corners: Vec::new(),
+            next: None,
         }
+    }
+
+    /// A click at `p` (mm on the drawing level) adds a corner there, snapped to the grid. A click
+    /// on the corner just placed adds nothing (a double click is not two corners).
+    pub fn add_corner(&mut self, p: (f64, f64)) {
+        let step = grid_mm(self.system);
+        let c = (snap(p.0, step), snap(p.1, step));
+        if self.corners.last() != Some(&c) {
+            self.corners.push(c);
+        }
+        self.refused = None;
+    }
+
+    /// Where the next corner would go if the pointer at `p` (mm) were clicked, snapped.
+    pub fn point_at(&mut self, p: Option<(f64, f64)>) {
+        let step = grid_mm(self.system);
+        self.next = p.map(|p| (snap(p.0, step), snap(p.1, step)));
     }
 
     /// The part to draw on or make solid against, when there is one: "Draw on" and "Make it"
@@ -319,7 +355,11 @@ impl TaskPanel {
 
     /// Whether "Draw on" and "Make it" have a part to offer.
     fn offers_part(&self) -> bool {
-        self.top.is_some() && matches!(self.tool, Tool::Outline | Tool::Circle | Tool::Solid)
+        self.top.is_some()
+            && matches!(
+                self.tool,
+                Tool::Outline | Tool::Circle | Tool::Shape | Tool::Solid
+            )
     }
 
     /// "Draw on" (outline, circle) or "Make it" (solid): the choices a part opens.
@@ -492,7 +532,10 @@ impl TaskPanel {
             ),
             // With no part, a hole or round-over panel has nothing to ask ([`TaskPanel::hole`],
             // [`TaskPanel::round`]).
-            Tool::Sizes | Tool::Hole | Tool::Round => Self::with_rows(tool, system, &[]),
+            // A shape's sizes are its corners, clicked on the view.
+            Tool::Sizes | Tool::Hole | Tool::Round | Tool::Shape => {
+                Self::with_rows(tool, system, &[])
+            }
         }
     }
 
@@ -545,6 +588,10 @@ impl TaskPanel {
                 diameter_mm: *across,
             }),
             (Tool::Solid, [h]) => Ok(Outcome::Solid { height_mm: *h }),
+            (Tool::Shape, []) if self.corners.len() >= 3 => Ok(Outcome::Shape {
+                corners: self.corners.clone(),
+            }),
+            (Tool::Shape, []) => Err(TOO_FEW_CORNERS.into()),
             (Tool::Sizes, _) => Ok(Outcome::Sizes(
                 self.rows
                     .iter()
@@ -720,7 +767,25 @@ impl TaskPanel {
             quantity::confirm_on_leave(&response, &mut row.text, system);
             quantity::say(ui, p, &row.text, system);
         }
-        let empty = self.rows.is_empty();
+        // A shape has no boxes: its corners are its answer.
+        let empty = self.rows.is_empty() && self.tool != Tool::Shape;
+        if self.tool == Tool::Shape {
+            let said = match self.corners.len() {
+                0 => "No corners yet: click the first one on the grid.".to_string(),
+                1 => "1 corner. Click the next.".to_string(),
+                2 => "2 corners. One more makes a triangle.".to_string(),
+                n => format!("{n} corners. The last joins back to the first when you draw it."),
+            };
+            ui.label(RichText::new(said).size(13.0).color(p.ink));
+            if !self.corners.is_empty()
+                && ui
+                    .add(plain_button(p, "Take the last corner back"))
+                    .clicked()
+            {
+                self.corners.pop();
+            }
+            ui.add_space(4.0);
+        }
         if empty {
             let why = match self.tool {
                 Tool::Hole => NOTHING_TO_DRILL,
@@ -836,6 +901,33 @@ pub fn paint_preview(
         for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
             let mid = a + (b - a) / 2.0;
             label(mid + (mid.to_vec2() - middle).normalized() * 16.0, mm, "");
+        }
+    }
+    if panel.tool == Tool::Shape {
+        // The corners so far, joined in order; the side the next click would add, with its
+        // length; and, from three corners, the side that closes it back to the first.
+        let z = panel.level;
+        let at = |c: (f64, f64)| to_screen((c.0, c.1, z));
+        let shown: Vec<egui::Pos2> = panel.corners.iter().filter_map(|&c| at(c)).collect();
+        if shown.len() == panel.corners.len() {
+            if shown.len() >= 2 {
+                dashed(&shown);
+            }
+            if shown.len() >= 3 {
+                dashed(&[shown[shown.len() - 1], shown[0]]);
+            }
+            for q in &shown {
+                painter.circle_filled(*q, 3.0, p.ink);
+            }
+            if let (Some(&last), Some(next)) = (panel.corners.last(), panel.next) {
+                if let (Some(a), Some(b)) = (at(last), at(next)) {
+                    painter.line_segment([a, b], Stroke::new(theme::line::HAIR, p.ink));
+                    let mm = (next.0 - last.0).hypot(next.1 - last.1);
+                    if mm > 0.0 {
+                        label(a + (b - a) / 2.0 + vec2(0.0, -12.0), mm, "");
+                    }
+                }
+            }
         }
     }
     if let Some(((x, y), across)) = panel.circle_preview() {
@@ -1109,6 +1201,28 @@ mod tests {
             Err(NOTHING_TO_DRILL.to_string()),
             "no part, nothing to ask"
         );
+    }
+
+    /// A shape's corners snap to the grid, a click on the corner just placed is not a second
+    /// one, and fewer than three are refused with what to do.
+    #[test]
+    fn a_shape_is_clicked_corner_by_corner() {
+        let mut m = TaskPanel::new(Tool::Shape, System::Metric);
+        assert_eq!(m.outcome(), Err(TOO_FEW_CORNERS.to_string()));
+        m.add_corner((1.0, -2.0));
+        m.add_corner((1.0, -2.0));
+        m.add_corner((98.0, 3.0));
+        assert_eq!(m.corners, vec![(0.0, 0.0), (100.0, 0.0)]);
+        assert_eq!(m.outcome(), Err(TOO_FEW_CORNERS.to_string()));
+        m.add_corner((52.0, 81.0));
+        assert_eq!(
+            m.outcome(),
+            Ok(Outcome::Shape {
+                corners: vec![(0.0, 0.0), (100.0, 0.0), (50.0, 80.0)]
+            })
+        );
+        m.point_at(Some((14.0, 26.0)));
+        assert_eq!(m.next, Some((10.0, 30.0)));
     }
 
     /// With a part, a new outline still starts on the bench (never on the part by surprise), and
