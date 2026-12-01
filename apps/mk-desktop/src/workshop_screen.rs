@@ -12,14 +12,18 @@
 //! "when" that this walkthrough, the Quest and the end-of-project offer all show and change
 //! through the same small form ([`WhenEditor`]).
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 use egui::{vec2, Align, Align2, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui};
 use mk_inventory::availability::{Availability, Day};
 use mk_inventory::library::{Library, LibraryError, Material, Tool};
-use mk_inventory::quickadd::quick_add;
+use mk_inventory::quickadd::{quick_add, Item, Kind as Form};
 use mk_inventory::taxonomy;
 use mk_inventory::taxonomy_data::Access;
 use serde_json::{json, Value};
 
+use crate::materials;
 use crate::quest_screen::{
     accent_button, add_box, card, column, describe_item, muted, plain_button, scope_word,
 };
@@ -223,6 +227,18 @@ pub struct WorkshopEdit {
     /// The tool (its id) whose days are being changed, and the form.
     pub when_editing: Option<(i64, WhenEditor)>,
     started_with: (usize, usize),
+    /// The workshop's photo folder (None: photos cannot be kept, as in a library in memory).
+    media: Option<PathBuf>,
+    /// The stock line (its id) waiting for a photo to be dropped or pasted.
+    pub photo_for: Option<i64>,
+    /// A path being pasted for that photo.
+    pub photo_path: String,
+    /// A photo dropped before its line was typed: it goes with the next line added.
+    pub pending_photo: Option<String>,
+    /// "Kept at" as it is being typed, per line.
+    pub places: HashMap<i64, String>,
+    /// Thumbnails shown so far, by file name (None: it could not be read).
+    thumbs: HashMap<String, Option<egui::TextureHandle>>,
 }
 
 impl WorkshopEdit {
@@ -231,7 +247,13 @@ impl WorkshopEdit {
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        Self::with_library(Library::open(path)?)
+        Ok(Self::with_library(Library::open(path)?)?.with_media(crate::photos::media_dir(path)))
+    }
+
+    /// Keeps photos in `folder`.
+    pub fn with_media(mut self, folder: PathBuf) -> Self {
+        self.media = Some(folder);
+        self
     }
 
     /// The walkthrough over an open library.
@@ -246,6 +268,12 @@ impl WorkshopEdit {
             hint: None,
             when_editing: None,
             started_with: (0, 0),
+            media: None,
+            photo_for: None,
+            photo_path: String::new(),
+            pending_photo: None,
+            places: HashMap::new(),
+            thumbs: HashMap::new(),
         };
         edit.reload()?;
         edit.started_with = (edit.tools.len(), edit.materials.len());
@@ -255,6 +283,17 @@ impl WorkshopEdit {
     fn reload(&mut self) -> Result<(), LibraryError> {
         self.tools = self.library.tools()?;
         self.materials = self.library.materials()?;
+        self.places = self
+            .materials
+            .iter()
+            .map(|m| (m.id, m.place.clone()))
+            .collect();
+        if self
+            .photo_for
+            .is_some_and(|id| !self.materials.iter().any(|m| m.id == id))
+        {
+            self.photo_for = None;
+        }
         Ok(())
     }
 
@@ -388,12 +427,29 @@ impl WorkshopEdit {
         if text.is_empty() {
             return;
         }
-        match self.library.add_material(&text) {
-            Ok(m) => {
-                self.said(format!(
-                    "\u{201c}{text}\u{201d}: {}.",
-                    describe_item(&m.item)
-                ));
+        let added = self.library.add_material(&text).and_then(|m| {
+            // The kind is a guess from the material word, said so, and changeable.
+            let kind = materials::guess(&m.item.material);
+            if let Some(kind) = kind {
+                self.library.set_kind(m.id, kind.name)?;
+            }
+            let photo = match self.pending_photo.take() {
+                Some(file) => self.library.add_photo(m.id, &file, "")?.is_some(),
+                None => false,
+            };
+            Ok((m, kind, photo))
+        });
+        match added {
+            Ok((m, kind, photo)) => {
+                let mut words = format!("\u{201c}{text}\u{201d}: {}", describe_item(&m.item));
+                if let Some(kind) = kind {
+                    words.push_str(&format!(", taken as {}", kind.name.to_lowercase()));
+                }
+                if photo {
+                    words.push_str(", with its photo");
+                }
+                words.push('.');
+                self.said(words);
                 self.material_text.clear();
                 if let Err(e) = self.reload() {
                     self.failed(e);
@@ -401,6 +457,131 @@ impl WorkshopEdit {
             }
             Err(e) => self.failed(e),
         }
+    }
+
+    /// Says what kind a stock line is ("" for not said).
+    pub fn set_kind(&mut self, id: i64, kind_name: &str) {
+        if let Err(e) = self
+            .library
+            .set_kind(id, kind_name)
+            .and_then(|_| self.reload())
+        {
+            self.failed(e);
+        }
+    }
+
+    /// Keeps where a stock line is, as typed in its box.
+    pub fn keep_place(&mut self, id: i64) {
+        let Some(typed) = self.places.get(&id).map(|p| p.trim().to_string()) else {
+            return;
+        };
+        let now = self.materials.iter().find(|m| m.id == id).map(|m| &m.place);
+        if now == Some(&typed) {
+            return;
+        }
+        if let Err(e) = self
+            .library
+            .set_place(id, &typed)
+            .and_then(|_| self.reload())
+        {
+            self.failed(e);
+        }
+    }
+
+    /// Watches a stock line: running low at `low_at` or fewer (0 stops watching it).
+    pub fn set_low_at(&mut self, id: i64, low_at: u32) {
+        let low = (low_at > 0).then_some(low_at);
+        if let Err(e) = self.library.set_low_at(id, low).and_then(|_| self.reload()) {
+            self.failed(e);
+        }
+    }
+
+    /// The stock lines that are running low (doc 20 §20.9: shown on this page, never as a
+    /// pop-up and never by Sancho).
+    pub fn running_low(&self) -> Vec<&Material> {
+        self.materials.iter().filter(|m| m.running_low()).collect()
+    }
+
+    /// Makes a stock line wait for a photo (again: stops waiting).
+    pub fn want_photo(&mut self, id: i64) {
+        self.photo_for = if self.photo_for == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+        self.photo_path.clear();
+        self.hint = self.photo_for.map(|_| {
+            "Drop the photo on this window, or paste where it is and press Enter.".to_string()
+        });
+    }
+
+    /// Adds the picture at `path`: to the line waiting for one, or else to the next line typed.
+    pub fn take_photo(&mut self, path: &Path) {
+        let Some(media) = self.media.clone() else {
+            self.said("Photos can only be kept in a workshop saved on this computer.".into());
+            return;
+        };
+        let file = match crate::photos::import(path, &media) {
+            Ok(file) => file,
+            Err(e) => {
+                self.said(format!("That photo was not added: {e}."));
+                return;
+            }
+        };
+        let Some(id) = self.photo_for.take() else {
+            self.pending_photo = Some(file);
+            self.said("Photo ready. Type what it is and press Enter, and it goes with it.".into());
+            return;
+        };
+        self.photo_path.clear();
+        let what = self
+            .materials
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| describe_item(&m.item));
+        match self
+            .library
+            .add_photo(id, &file, "")
+            .and_then(|added| self.reload().map(|_| added))
+        {
+            Ok(Some(_)) => self.said(format!(
+                "Photo added to {}.",
+                what.unwrap_or_else(|| "the line".into())
+            )),
+            Ok(None) => self.said("That line is no longer in the workshop.".into()),
+            Err(e) => self.failed(e),
+        }
+    }
+
+    /// Takes a photo off its line.
+    pub fn remove_photo(&mut self, photo_id: i64) {
+        if let Err(e) = self
+            .library
+            .remove_photo(photo_id)
+            .and_then(|_| self.reload())
+        {
+            self.failed(e);
+        }
+    }
+
+    /// A photo's thumbnail, made into a texture the first time it is shown.
+    fn thumb(&mut self, ctx: &egui::Context, file: &str) -> Option<egui::TextureHandle> {
+        if let Some(have) = self.thumbs.get(file) {
+            return have.clone();
+        }
+        let made = self
+            .media
+            .as_deref()
+            .and_then(|media| crate::photos::thumbnail(media, file))
+            .map(|pixels| {
+                ctx.load_texture(
+                    format!("stock-photo-{file}"),
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+        self.thumbs.insert(file.to_string(), made.clone());
+        made
     }
 
     /// Changes how many of a material line there are (never below zero).
@@ -477,9 +658,14 @@ impl WorkshopEdit {
             1 => " One tool is only there on some days.".to_string(),
             n => format!(" {n} tools are only there on some days."),
         };
+        let low = match self.running_low().len() {
+            0 => String::new(),
+            1 => " One material is running low.".to_string(),
+            n => format!(" {n} materials are running low."),
+        };
         format!(
             "Your workshop has {tools} tools ({owned} you have at hand){} and {materials} material \
-             lines ({on_hand} on hand){}.{some_days}",
+             lines ({on_hand} on hand){}.{some_days}{low}",
             change(tools, self.started_with.0, "tool"),
             change(materials, self.started_with.1, "material line"),
         )
@@ -496,6 +682,37 @@ impl WorkshopEdit {
 pub fn counts(path: &std::path::Path) -> Option<(usize, usize)> {
     let library = Library::open(path).ok()?;
     Some((library.tools().ok()?.len(), library.materials().ok()?.len()))
+}
+
+/// The volume of one piece of a stock line (mm³), when its size is known: a board's section times
+/// its length, a sheet's thickness times its sides.
+pub fn piece_volume_mm3(item: &Item) -> Option<f64> {
+    match item.kind {
+        Form::Board => item
+            .section_mm
+            .zip(item.length_mm)
+            .map(|((a, b), l)| a * b * l),
+        Form::Sheet => item
+            .thickness_mm
+            .zip(item.sheet_mm)
+            .map(|(t, (a, b))| t * a * b),
+        Form::Other => None,
+    }
+}
+
+/// What a stock line weighs, from its size and its kind's density (doc 20 §20.8): "about 1.5 kg
+/// each, 23.2 kg in all". None when the kind or the size is not known.
+pub fn weight_words(m: &Material) -> Option<String> {
+    let kind = materials::kind(&m.kind_name)?;
+    let each = materials::weight_kg(piece_volume_mm3(&m.item)?, kind.density);
+    let mut words = format!("about {} each", materials::say_weight(each));
+    if m.item.qty > 1 {
+        words.push_str(&format!(
+            ", {} in all",
+            materials::say_weight(each * f64::from(m.item.qty))
+        ));
+    }
+    Some(words)
 }
 
 // ---- the end-of-project offer ----
@@ -857,6 +1074,20 @@ pub fn finish_ui(ui: &mut Ui, left: &mut Leftovers, p: &Palette) -> Option<Finis
 /// Draws the walkthrough into `ui`.
 pub fn show(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) -> Option<WorkshopAction> {
     crate::home::paint_background(ui, p);
+    // A picture dropped on the window is a photo of stock: for the line waiting for one, else
+    // for the next line typed. It takes the person to the materials step.
+    let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect()
+    });
+    for path in dropped {
+        edit.go_to(1);
+        edit.take_photo(&path);
+    }
     let mut action = None;
     Frame::new()
         .inner_margin(Margin::symmetric(32, 18))
@@ -1117,8 +1348,9 @@ fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
     muted(
         ui,
         p,
-        "Type them the way you'd say them. Change how many you have, mark one used up, or take it \
-         out. A material bought for one project goes in that project, not here.",
+        "Type them the way you'd say them, or drop a photo of one on this window first. Say what \
+         each is and where it is kept, add photos, and say when it is running low. A material \
+         bought for one project goes in that project, not here.",
     );
     ui.add_space(4.0);
     if add_box(ui, p, &mut edit.material_text, "15 pine 2x4s, 3 foot") {
@@ -1127,66 +1359,262 @@ fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
     if let Some(hint) = edit.hint.clone() {
         muted(ui, p, &hint);
     }
-    ui.add_space(6.0);
-    let mut qty = None;
-    let mut hand = None;
-    let mut remove = None;
-    for m in edit.materials() {
+    if edit.photo_for.is_some() {
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(430.0);
+            let typed = ui.add(
+                egui::TextEdit::singleline(&mut edit.photo_path)
+                    .hint_text("or paste the photo's path here")
+                    .desired_width(420.0),
+            );
+            let enter = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add(plain_button(p, "Add this photo")).clicked() || enter)
+                && !edit.photo_path.trim().is_empty()
+            {
+                if let Some(path) = crate::photos::path_from_words(&edit.photo_path) {
+                    edit.take_photo(&path);
+                }
+            }
+        });
+    }
+    // Running low is said here, on the page, and nowhere else (doc 20 §20.9, D32).
+    let low: Vec<String> = edit
+        .running_low()
+        .iter()
+        .map(|m| format!("{} ({} left)", describe_item(&m.item), m.item.qty))
+        .collect();
+    if !low.is_empty() {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!("Running low: {}", low.join("; ")))
+                .size(13.0)
+                .strong()
+                .color(p.ink),
+        );
+    }
+    ui.add_space(6.0);
+    let lines: Vec<Material> = edit.materials().to_vec();
+    let mut act = None;
+    for m in &lines {
+        stock_line(ui, edit, m, p, &mut act);
+        ui.add_space(6.0);
+    }
+    match act {
+        Some(Line::Qty(id, delta)) => edit.change_qty(id, delta),
+        Some(Line::OnHand(id, on_hand)) => edit.set_on_hand(id, on_hand),
+        Some(Line::Remove(id)) => edit.remove_material(id),
+        Some(Line::Kind(id, name)) => edit.set_kind(id, name),
+        Some(Line::Place(id)) => edit.keep_place(id),
+        Some(Line::LowAt(id, n)) => edit.set_low_at(id, n),
+        Some(Line::WantPhoto(id)) => edit.want_photo(id),
+        Some(Line::RemovePhoto(photo)) => edit.remove_photo(photo),
+        None => {}
+    }
+    if edit.materials().is_empty() {
+        muted(ui, p, "No materials yet.");
+    }
+}
+
+/// What the person did to one stock line.
+enum Line {
+    Qty(i64, i64),
+    OnHand(i64, bool),
+    Remove(i64),
+    Kind(i64, &'static str),
+    Place(i64),
+    LowAt(i64, u32),
+    WantPhoto(i64),
+    RemovePhoto(i64),
+}
+
+/// The picture's side on a stock line's card, in points.
+const PICTURE: f32 = 64.0;
+
+/// One stock line: its picture (the first photo, else its kind's colour), what it is, its kind
+/// and weight, and, under it, where it is kept, when it is running low and its photos.
+fn stock_line(
+    ui: &mut Ui,
+    edit: &mut WorkshopEdit,
+    m: &Material,
+    p: &Palette,
+    act: &mut Option<Line>,
+) {
+    let kind = materials::kind(&m.kind_name);
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(PICTURE, PICTURE), egui::Sense::hover());
+        let first = m
+            .photos
+            .first()
+            .and_then(|ph| edit.thumb(ui.ctx(), &ph.file));
+        match (first, kind) {
+            (Some(texture), _) => {
+                // Cropped to a square from the middle, as a card's picture is.
+                let [w, h] = texture.size().map(|s| s as f32);
+                let side = w.min(h);
+                let uv =
+                    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), vec2(side / w, side / h));
+                ui.painter()
+                    .image(texture.id(), rect, uv, egui::Color32::WHITE);
+            }
+            (None, Some(k)) => {
+                ui.painter()
+                    .rect_filled(rect, 6.0, crate::theme::material_swatch(k.color));
+            }
+            (None, None) => {
+                ui.painter().rect_filled(rect, 6.0, p.chip);
+            }
+        }
+        ui.painter().rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0, p.line),
+            egui::StrokeKind::Inside,
+        );
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(describe_item(&m.item))
                         .size(13.0)
                         .strong()
                         .color(p.ink),
                 );
-                ui.label(
-                    RichText::new(format!("from \u{201c}{}\u{201d}", m.item.text))
-                        .size(13.0)
-                        .color(p.muted),
-                );
+                if m.running_low() {
+                    chip(ui, p, "running low");
+                }
+                if !m.on_hand {
+                    chip(ui, p, "used up");
+                }
             });
+            ui.label(
+                RichText::new(format!("from \u{201c}{}\u{201d}", m.item.text))
+                    .size(13.0)
+                    .color(p.muted),
+            );
+            ui.horizontal(|ui| {
+                let mut chosen: &'static str = kind.map_or("", |k| k.name);
+                egui::ComboBox::from_id_salt(("stock-kind", m.id))
+                    .selected_text(if chosen.is_empty() {
+                        "What is it?"
+                    } else {
+                        chosen
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chosen, "", "Not said");
+                        for k in materials::KINDS {
+                            ui.selectable_value(&mut chosen, k.name, k.name);
+                        }
+                    })
+                    .response
+                    .on_hover_text("What material it is: its weight and look come from this.");
+                if chosen != kind.map_or("", |k| k.name) {
+                    *act = Some(Line::Kind(m.id, chosen));
+                }
+                if let Some(words) = weight_words(m) {
+                    ui.label(RichText::new(words).size(13.0).color(p.muted))
+                        .on_hover_text(kind.map_or("", |k| k.note));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("kept at").size(13.0).color(p.muted));
+                let place = edit.places.entry(m.id).or_insert_with(|| m.place.clone());
+                let typed = ui.add(
+                    egui::TextEdit::singleline(place)
+                        .hint_text("garage / sheet rack")
+                        .desired_width(170.0),
+                );
+                if typed.lost_focus() {
+                    *act = Some(Line::Place(m.id));
+                }
+                ui.label(RichText::new("low at").size(13.0).color(p.muted));
+                let mut low = m.low_at.unwrap_or(0);
+                let dragged = ui
+                    .add(
+                        egui::DragValue::new(&mut low)
+                            .range(0..=9999)
+                            .custom_formatter(|n, _| {
+                                if n < 0.5 {
+                                    "off".into()
+                                } else {
+                                    format!("{n:.0}")
+                                }
+                            }),
+                    )
+                    .on_hover_text("Say it is running low at this many or fewer. 0 is off.");
+                if dragged.changed() && Some(low) != m.low_at.or(Some(0)) {
+                    *act = Some(Line::LowAt(m.id, low));
+                }
+                let waiting = edit.photo_for == Some(m.id);
+                let label = if waiting {
+                    "Waiting for a photo\u{2026}"
+                } else {
+                    "Add a photo"
+                };
+                let button = egui::Button::new(RichText::new(label).size(13.0).color(p.ink))
+                    .fill(if waiting { p.chip } else { p.panel })
+                    .stroke(Stroke::new(1.0, p.line));
+                if ui
+                    .add(button)
+                    .on_hover_text("Then drop the photo on this window, or paste where it is.")
+                    .clicked()
+                {
+                    *act = Some(Line::WantPhoto(m.id));
+                }
+                for photo in &m.photos {
+                    let Some(texture) = edit.thumb(ui.ctx(), &photo.file) else {
+                        continue;
+                    };
+                    let small = egui::Image::new((texture.id(), vec2(28.0, 28.0)))
+                        .sense(egui::Sense::click());
+                    if ui
+                        .add(small)
+                        .on_hover_text("Click to take this photo off")
+                        .clicked()
+                    {
+                        *act = Some(Line::RemovePhoto(photo.id));
+                    }
+                }
+            });
+        });
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if ui
-                .small_button("\u{2212}")
-                .on_hover_text("One fewer")
+                .small_button("\u{d7}")
+                .on_hover_text("Take it out")
                 .clicked()
             {
-                qty = Some((m.id, -1));
+                *act = Some(Line::Remove(m.id));
+            }
+            let mut on_hand = m.on_hand;
+            if ui.checkbox(&mut on_hand, "on hand").changed() {
+                *act = Some(Line::OnHand(m.id, on_hand));
+            }
+            if ui.small_button("+").on_hover_text("One more").clicked() {
+                *act = Some(Line::Qty(m.id, 1));
             }
             ui.label(
                 RichText::new(m.item.qty.to_string())
                     .size(13.0)
                     .color(p.ink),
             );
-            if ui.small_button("+").on_hover_text("One more").clicked() {
-                qty = Some((m.id, 1));
-            }
-            let mut on_hand = m.on_hand;
-            if ui.checkbox(&mut on_hand, "on hand").changed() {
-                hand = Some((m.id, on_hand));
-            }
             if ui
-                .small_button("\u{d7}")
-                .on_hover_text("Take it out")
+                .small_button("\u{2212}")
+                .on_hover_text("One fewer")
                 .clicked()
             {
-                remove = Some(m.id);
+                *act = Some(Line::Qty(m.id, -1));
             }
         });
-    }
-    if let Some((id, delta)) = qty {
-        edit.change_qty(id, delta);
-    }
-    if let Some((id, on_hand)) = hand {
-        edit.set_on_hand(id, on_hand);
-    }
-    if let Some(id) = remove {
-        edit.remove_material(id);
-    }
-    if edit.materials().is_empty() {
-        muted(ui, p, "No materials yet.");
-    }
+    });
+}
+
+/// A small word in a chip beside a line's name: a state, not an action.
+fn chip(ui: &mut Ui, p: &Palette, words: &str) {
+    Frame::new()
+        .fill(p.chip)
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(words).size(13.0).color(p.ink));
+        });
 }
 
 #[cfg(test)]
@@ -1573,6 +2001,136 @@ mod tests {
         assert!(e.when_editing.is_some());
         e.remove_tool(id);
         assert!(e.when_editing.is_none());
+    }
+
+    #[test]
+    fn a_stock_line_is_guessed_a_kind_and_weighs_its_size_times_the_density() {
+        let mut e = edit();
+        e.material_text = "15 pine 2x4s, 3 foot".into();
+        e.add_material();
+        let m = &e.materials()[0];
+        assert_eq!(m.kind_name, "Pine", "{:?}", e.hint);
+        assert!(e
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("taken as pine")));
+        // 1.5 x 3.5 in dressed (38.1 x 88.9 mm), 914.4 mm long, 0.50 g/cm³: 1.55 kg each,
+        // 23.2 kg for 15.
+        let v = piece_volume_mm3(&m.item).unwrap();
+        assert!((v - 38.1 * 88.9 * 914.4).abs() < 1e-3, "{v}");
+        assert_eq!(
+            weight_words(m).as_deref(),
+            Some("about 1.5 kg each, 23.2 kg in all")
+        );
+        let id = m.id;
+        e.set_kind(id, "Oak");
+        assert_eq!(e.materials()[0].kind_name, "Oak");
+        e.set_kind(id, "");
+        assert_eq!(weight_words(&e.materials()[0]), None, "no kind, no weight");
+        e.material_text = "2 yards 500D Cordura".into();
+        e.add_material();
+        let cloth = &e.materials()[1];
+        assert!(cloth.kind_name.is_empty(), "not a kind the catalogue has");
+        assert_eq!(weight_words(cloth), None);
+    }
+
+    #[test]
+    fn running_low_is_said_on_the_page_once_a_line_is_watched() {
+        let mut e = edit();
+        e.material_text = "5 pine 2x4s, 8 foot".into();
+        e.add_material();
+        let id = e.materials()[0].id;
+        assert!(e.running_low().is_empty(), "nobody is watching it");
+        e.set_low_at(id, 3);
+        assert!(e.running_low().is_empty(), "5 is above 3");
+        e.change_qty(id, -2);
+        assert_eq!(e.running_low().len(), 1);
+        assert!(e.summary().contains("One material is running low"));
+        e.set_low_at(id, 0);
+        assert_eq!(e.materials()[0].low_at, None, "0 is off");
+        assert!(e.running_low().is_empty());
+    }
+
+    #[test]
+    fn where_a_line_is_kept_is_saved_when_the_box_is_left() {
+        let mut e = edit();
+        e.material_text = "half sheet 3/4 ply".into();
+        e.add_material();
+        let id = e.materials()[0].id;
+        e.places.insert(id, "  garage / sheet rack ".into());
+        assert_eq!(e.materials()[0].place, "", "not until the box is left");
+        e.keep_place(id);
+        assert_eq!(e.materials()[0].place, "garage / sheet rack");
+        assert_eq!(e.places[&id], "garage / sheet rack");
+    }
+
+    fn a_photo_file(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join("IMG_0001.png");
+        image::RgbImage::from_pixel(300, 200, image::Rgb([200, 170, 120]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    #[test]
+    fn a_photo_goes_to_the_line_waiting_for_it_or_else_to_the_next_line_typed() {
+        let dir = std::env::temp_dir().join(format!("makercad-stock-photo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let photo = a_photo_file(&dir.join("camera"));
+        let mut e = edit().with_media(dir.join("media"));
+        // Dropped before the line is typed: it waits, then goes with the line.
+        e.take_photo(&photo);
+        assert!(e.pending_photo.is_some());
+        e.material_text = "half sheet 3/4 ply".into();
+        e.add_material();
+        assert!(e.pending_photo.is_none());
+        assert_eq!(e.materials()[0].photos.len(), 1, "{:?}", e.hint);
+        let kept = &e.materials()[0].photos[0].file;
+        assert!(dir.join("media").join(kept).exists());
+        assert!(dir
+            .join("media")
+            .join(crate::photos::thumb_name(kept))
+            .exists());
+        // Asked for on a line: the next photo goes there, and the line stops waiting.
+        e.material_text = "15 pine 2x4s, 3 foot".into();
+        e.add_material();
+        let pine = e.materials()[1].id;
+        e.want_photo(pine);
+        assert_eq!(e.photo_for, Some(pine));
+        e.photo_path = format!("\"{}\"", photo.display());
+        let path = crate::photos::path_from_words(&e.photo_path).unwrap();
+        e.take_photo(&path);
+        assert_eq!(e.photo_for, None);
+        assert_eq!(e.materials()[1].photos.len(), 1);
+        assert!(e
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.starts_with("Photo added")));
+        // Asking again stops waiting; a file that is not a picture is refused and said so.
+        e.want_photo(pine);
+        e.want_photo(pine);
+        assert_eq!(e.photo_for, None);
+        e.want_photo(pine);
+        e.take_photo(&dir.join("camera").join("missing.jpg"));
+        assert!(e.hint.as_deref().is_some_and(|h| h.contains("not added")));
+        assert_eq!(e.materials()[1].photos.len(), 1);
+        // A photo taken off is gone from the line.
+        let photo_id = e.materials()[1].photos[0].id;
+        e.remove_photo(photo_id);
+        assert!(e.materials()[1].photos.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_folder_a_photo_is_not_kept_and_that_is_said() {
+        let mut e = edit();
+        e.take_photo(Path::new("anything.jpg"));
+        assert!(e.pending_photo.is_none());
+        assert!(e
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("saved on this computer")));
     }
 
     #[test]

@@ -189,6 +189,11 @@ Suggested order, each a step of the strip (doc 19 S10.5):
    once the part's **weight** and its look. The thickness comes from the part.
 2. **Stock lines with photos** in My workshop and the project: add from a photo, a quick-add line or
    a product link; form-specific fields; "running low".
+   *Built in My workshop (2026-12-01)*: a line's kind (guessed from its words, changeable), its
+   weight from its size and the kind's density, where it is kept, a running-low count shown on the
+   page, and photos (dropped on the window or pasted as a path, before or after the line is typed),
+   kept as clean JPEGs with thumbnails in the workshop's `media` folder. *Not yet*: the project's own
+   lines, product links (waiting on the decision below), fields beyond board and sheet sizes.
 3. **Stock & Cut** (P3) binds parts to stock lines and pieces; the meter; the shopping list with
    prices and on-order.
 4. Typed custom fields and templates; CSV in and out; QR labels for locations.

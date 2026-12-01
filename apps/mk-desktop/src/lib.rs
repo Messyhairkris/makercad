@@ -17,6 +17,7 @@ mod icon_data;
 pub mod icons;
 pub mod journey;
 pub mod materials;
+pub mod photos;
 pub mod probe;
 pub mod project_file;
 pub mod quantity;

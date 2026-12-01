@@ -42,8 +42,9 @@ eframe = { version = "0.37", default-features = false, features = [
 egui = { version = "0.37", features = ["default_fonts"] }
 # Icons are SVG (doc 18), rasterised at runtime; the same resvg SolidCraft's engine uses.
 resvg = { version = "0.50", default-features = false }
-# `--screenshot` writes the window as a PNG.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# `--screenshot` writes the window as a PNG; stock-line photos are read as JPEG or PNG and kept
+# as JPEG (doc 20 section 20.7). eframe already builds image with both, so nothing is rebuilt.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Engine commands take and return JSON.
 serde_json = "1"
 

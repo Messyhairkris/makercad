@@ -11,6 +11,11 @@
 //! MakerCAD is refused, never changed.
 //!
 //! Version 2 (D31) adds when a tool can be used: the days of the week, and a note.
+//!
+//! Version 3 (doc 20 §20.5) makes a material line a **stock line**: the material kind it is
+//! (a catalogue name, "Pine"), where it is kept, the count at which it is running low, and its
+//! photos. A photo is a file name inside the library's own `media` folder, never a path outside
+//! it (doc 20 §20.7); the files themselves are the app's to write.
 
 use std::fmt;
 use std::path::Path;
@@ -23,7 +28,7 @@ use crate::taxonomy;
 use crate::taxonomy_data::Access;
 
 /// The schema this code writes and reads.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 /// The library's file name, in the app's data folder.
 pub const FILE_NAME: &str = "library.db";
 
@@ -61,6 +66,21 @@ ALTER TABLE tools ADD COLUMN when_days INTEGER NOT NULL DEFAULT 127;
 ALTER TABLE tools ADD COLUMN when_note TEXT NOT NULL DEFAULT '';
 ";
 
+/// Version 3: a material line becomes a stock line. Lines from a version 2 file have no kind,
+/// no place, no threshold and no photos, which is what they had.
+const SCHEMA_V3: &str = "
+ALTER TABLE materials ADD COLUMN kind_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE materials ADD COLUMN place TEXT NOT NULL DEFAULT '';
+ALTER TABLE materials ADD COLUMN low_at INTEGER;
+CREATE TABLE photos (
+    id INTEGER PRIMARY KEY,
+    material_id INTEGER NOT NULL,
+    file TEXT NOT NULL,
+    what TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX photos_by_material ON photos (material_id, id);
+";
+
 /// Why the library could not do something.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryError {
@@ -74,6 +94,8 @@ pub enum LibraryError {
     Empty,
     /// A row this code cannot read (what was wrong).
     Corrupt(String),
+    /// A photo's file name that is not a plain name inside the media folder.
+    BadPhotoName(String),
 }
 
 impl fmt::Display for LibraryError {
@@ -87,6 +109,12 @@ impl fmt::Display for LibraryError {
             LibraryError::UnknownKit(k) => write!(f, "there is no kit called {k}"),
             LibraryError::Empty => write!(f, "nothing was typed"),
             LibraryError::Corrupt(m) => write!(f, "a row in the library could not be read: {m}"),
+            LibraryError::BadPhotoName(m) => {
+                write!(
+                    f,
+                    "\u{201c}{m}\u{201d} is not a photo in the library's folder"
+                )
+            }
         }
     }
 }
@@ -113,12 +141,46 @@ pub struct Tool {
     pub when: Availability,
 }
 
-/// One material line, as quick-add understood it.
+/// One photo of a stock line: a file name in the library's media folder, and what it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Photo {
+    pub id: i64,
+    pub file: String,
+    pub what: String,
+}
+
+/// One stock line (doc 20 §20.5): a quick-add line as it was understood, and what the maker has
+/// said about it since.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     pub id: i64,
     pub item: Item,
     pub on_hand: bool,
+    /// The material kind's name in the catalogue ("Pine"); "" when not said.
+    pub kind_name: String,
+    /// Where it is kept ("garage / sheet rack"); "" when not said.
+    pub place: String,
+    /// Running low at this many or fewer; None when nobody is watching it.
+    pub low_at: Option<u32>,
+    /// Its photos, oldest first: the first is the line's picture (doc 20 §20.7).
+    pub photos: Vec<Photo>,
+}
+
+impl Material {
+    /// Whether it is on hand and at or below the count it is watched at (doc 20 §20.9).
+    pub fn running_low(&self) -> bool {
+        self.on_hand && self.low_at.is_some_and(|low| self.item.qty <= low)
+    }
+}
+
+/// Whether `file` is a plain file name: no folder, no drive, nothing that leads out of the
+/// media folder.
+pub fn plain_file_name(file: &str) -> bool {
+    !file.is_empty()
+        && file != "."
+        && file != ".."
+        && !file.contains(['/', '\\', ':'])
+        && !file.chars().any(char::is_control)
 }
 
 /// The access words doc 04 section 4.3.1 uses.
@@ -191,6 +253,9 @@ impl Library {
             }
             if version < 2 {
                 tx.execute_batch(SCHEMA_V2)?;
+            }
+            if version < 3 {
+                tx.execute_batch(SCHEMA_V3)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -351,14 +416,19 @@ impl Library {
             id: self.conn.last_insert_rowid(),
             item,
             on_hand: true,
+            kind_name: String::new(),
+            place: String::new(),
+            low_at: None,
+            photos: Vec::new(),
         })
     }
 
-    /// Every material line, oldest first.
+    /// Every material line, oldest first, each with its photos.
     pub fn materials(&self) -> Result<Vec<Material>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, said, qty, kind, material, section_a_mm, section_b_mm, length_mm,
-                thickness_mm, sheet_a_mm, sheet_b_mm, condition, notes, on_hand
+                thickness_mm, sheet_a_mm, sheet_b_mm, condition, notes, on_hand,
+                kind_name, place, low_at
              FROM materials ORDER BY id",
         )?;
         let rows = stmt.query_map([], material_row)?;
@@ -366,7 +436,87 @@ impl Library {
         for row in rows {
             out.push(row??);
         }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, material_id, file, what FROM photos ORDER BY material_id, id")?;
+        let photos = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(1)?,
+                Photo {
+                    id: row.get(0)?,
+                    file: row.get(2)?,
+                    what: row.get(3)?,
+                },
+            ))
+        })?;
+        for photo in photos {
+            let (owner, photo) = photo?;
+            if let Some(m) = out.iter_mut().find(|m| m.id == owner) {
+                m.photos.push(photo);
+            }
+        }
         Ok(out)
+    }
+
+    /// Says what material kind a line is (a catalogue name; "" for not said); false when there is
+    /// no such line.
+    pub fn set_kind(&self, id: i64, kind_name: &str) -> Result<bool, LibraryError> {
+        let n = self.conn.execute(
+            "UPDATE materials SET kind_name = ?1 WHERE id = ?2",
+            params![kind_name.trim(), id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Says where a line is kept; false when there is no such line.
+    pub fn set_place(&self, id: i64, place: &str) -> Result<bool, LibraryError> {
+        let n = self.conn.execute(
+            "UPDATE materials SET place = ?1 WHERE id = ?2",
+            params![place.trim(), id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Watches a line: running low at `low_at` or fewer (None stops watching it); false when
+    /// there is no such line.
+    pub fn set_low_at(&self, id: i64, low_at: Option<u32>) -> Result<bool, LibraryError> {
+        let n = self.conn.execute(
+            "UPDATE materials SET low_at = ?1 WHERE id = ?2",
+            params![low_at, id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Adds a photo to a line: `file` is a plain file name in the library's media folder.
+    /// Returns the photo's id, or None when there is no such line.
+    pub fn add_photo(&self, id: i64, file: &str, what: &str) -> Result<Option<i64>, LibraryError> {
+        if !plain_file_name(file) {
+            return Err(LibraryError::BadPhotoName(file.to_string()));
+        }
+        let have: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM materials WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if have.is_none() {
+            return Ok(None);
+        }
+        self.conn.execute(
+            "INSERT INTO photos (material_id, file, what) VALUES (?1, ?2, ?3)",
+            params![id, file, what.trim()],
+        )?;
+        Ok(Some(self.conn.last_insert_rowid()))
+    }
+
+    /// Takes a photo off its line (the file stays); false when there is no such photo.
+    pub fn remove_photo(&self, photo_id: i64) -> Result<bool, LibraryError> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM photos WHERE id = ?1", params![photo_id])?
+            > 0)
     }
 
     /// Changes how many of a material line there are; false when there is no such line.
@@ -387,12 +537,13 @@ impl Library {
         Ok(n > 0)
     }
 
-    /// Removes a material line; false when there is no such line.
+    /// Removes a material line and its photos' entries; false when there is no such line.
     pub fn remove_material(&self, id: i64) -> Result<bool, LibraryError> {
-        Ok(self
-            .conn
-            .execute("DELETE FROM materials WHERE id = ?1", params![id])?
-            > 0)
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM photos WHERE material_id = ?1", params![id])?;
+        let n = tx.execute("DELETE FROM materials WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        Ok(n > 0)
     }
 }
 
@@ -403,6 +554,17 @@ fn material_row(row: &Row<'_>) -> rusqlite::Result<Result<Material, LibraryError
     let kind: String = row.get(3)?;
     let pair = |a: Option<f64>, b: Option<f64>| a.zip(b);
     let notes: String = row.get(12)?;
+    let low_at: Option<i64> = row.get(16)?;
+    let low_at = match low_at.map(u32::try_from) {
+        None => None,
+        Some(Ok(n)) => Some(n),
+        Some(Err(_)) => {
+            return Ok(Err(LibraryError::Corrupt(format!(
+                "material {id} is running low at {}",
+                low_at.unwrap_or_default()
+            ))))
+        }
+    };
     let Ok(qty) = u32::try_from(qty) else {
         return Ok(Err(LibraryError::Corrupt(format!(
             "material {id} has the quantity {qty}"
@@ -433,6 +595,10 @@ fn material_row(row: &Row<'_>) -> rusqlite::Result<Result<Material, LibraryError
         id,
         item,
         on_hand: row.get(13)?,
+        kind_name: row.get(14)?,
+        place: row.get(15)?,
+        low_at,
+        photos: Vec::new(),
     }))
 }
 
@@ -455,7 +621,7 @@ mod tests {
     fn a_new_library_is_set_up_at_the_newest_version_and_empty() {
         let lib = Library::in_memory().unwrap();
         assert_eq!(lib.schema_version().unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         assert!(lib.tools().unwrap().is_empty());
         assert!(lib.materials().unwrap().is_empty());
     }
@@ -664,6 +830,112 @@ mod tests {
         // Opened again, it is at the new version and is not changed a second time.
         let lib = Library::open(&path).unwrap();
         assert_eq!(lib.tools().unwrap().len(), 1);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stock_line_keeps_its_kind_place_threshold_and_photos_between_runs() {
+        let dir = scratch("stock");
+        let path = dir.join(FILE_NAME);
+        let (id, other) = {
+            let lib = Library::open(&path).unwrap();
+            let m = lib.add_material("15 pine 2x4s, 3 foot").unwrap();
+            let other = lib.add_material("half sheet 3/4 ply").unwrap().id;
+            assert!(m.kind_name.is_empty() && m.place.is_empty() && m.low_at.is_none());
+            assert!(lib.set_kind(m.id, " Pine ").unwrap());
+            assert!(lib.set_place(m.id, "garage / rack ").unwrap());
+            assert!(lib.set_low_at(m.id, Some(4)).unwrap());
+            lib.add_photo(m.id, "a1b2.jpg", "the stack")
+                .unwrap()
+                .unwrap();
+            lib.add_photo(other, "c3d4.jpg", "").unwrap().unwrap();
+            lib.add_photo(m.id, "e5f6.jpg", "an end").unwrap().unwrap();
+            (m.id, other)
+        };
+        let lib = Library::open(&path).unwrap();
+        let lines = lib.materials().unwrap();
+        let m = &lines[0];
+        assert_eq!(m.id, id);
+        assert_eq!(m.kind_name, "Pine");
+        assert_eq!(m.place, "garage / rack");
+        assert_eq!(m.low_at, Some(4));
+        let files: Vec<&str> = m.photos.iter().map(|p| p.file.as_str()).collect();
+        assert_eq!(files, ["a1b2.jpg", "e5f6.jpg"], "its own, oldest first");
+        assert_eq!(m.photos[0].what, "the stack");
+        assert_eq!(lines[1].photos.len(), 1);
+        assert!(!lines[0].running_low(), "15 is above 4");
+        assert!(lib.set_qty(id, 4).unwrap());
+        assert!(lib.materials().unwrap()[0].running_low(), "4 is at 4");
+        assert!(lib.set_on_hand(id, false).unwrap());
+        assert!(
+            !lib.materials().unwrap()[0].running_low(),
+            "a used-up line is not running low"
+        );
+        assert!(lib.set_low_at(id, None).unwrap());
+        assert_eq!(lib.materials().unwrap()[0].low_at, None);
+        assert!(lib.remove_photo(m.photos[0].id).unwrap());
+        assert_eq!(lib.materials().unwrap()[0].photos.len(), 1);
+        assert!(lib.remove_material(id).unwrap());
+        let left: i64 = lib
+            .conn
+            .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 1, "only the other line's photo is left");
+        assert_eq!(lib.materials().unwrap()[0].id, other);
+        assert_eq!(
+            lib.add_photo(id, "x.jpg", "").unwrap(),
+            None,
+            "no such line"
+        );
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_photo_is_a_plain_name_in_the_media_folder_never_a_path() {
+        let lib = Library::in_memory().unwrap();
+        let id = lib.add_material("half sheet 3/4 ply").unwrap().id;
+        for bad in [
+            "",
+            "..",
+            "../secret.jpg",
+            "media/x.jpg",
+            "C:\\photos\\x.jpg",
+            "c:x.jpg",
+            "a\nb.jpg",
+        ] {
+            assert_eq!(
+                lib.add_photo(id, bad, ""),
+                Err(LibraryError::BadPhotoName(bad.to_string())),
+                "{bad:?}"
+            );
+        }
+        assert!(lib.materials().unwrap()[0].photos.is_empty());
+    }
+
+    #[test]
+    fn a_version_2_file_is_brought_up_with_its_lines_unwatched_and_without_photos() {
+        let dir = scratch("v2");
+        let path = dir.join(FILE_NAME);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(SCHEMA_V2).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute(
+                "INSERT INTO materials (said, qty, kind, material) VALUES ('15 pine 2x4s, 3 foot', 15, 'board', 'pine')",
+                [],
+            )
+            .unwrap();
+        }
+        let lib = Library::open(&path).unwrap();
+        assert_eq!(lib.schema_version().unwrap(), 3);
+        let m = &lib.materials().unwrap()[0];
+        assert_eq!(m.item.qty, 15);
+        assert!(m.kind_name.is_empty() && m.place.is_empty());
+        assert_eq!(m.low_at, None);
+        assert!(m.photos.is_empty() && !m.running_low());
         drop(lib);
         let _ = std::fs::remove_dir_all(&dir);
     }

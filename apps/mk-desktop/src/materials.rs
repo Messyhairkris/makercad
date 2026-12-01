@@ -232,6 +232,16 @@ pub fn search(text: &str) -> Vec<&'static Kind> {
         .collect()
 }
 
+/// The kind a quick-add line's material word most likely is ("pine", "ply"): the first kind a
+/// search for it finds, or None when nothing was said or nothing matches. A guess the maker can
+/// change, never a fact.
+pub fn guess(material: &str) -> Option<&'static Kind> {
+    if material.trim().is_empty() {
+        return None;
+    }
+    search(material).into_iter().next()
+}
+
 /// A part's weight in kilograms, from its volume (mm³) and a density (g/cm³).
 pub fn weight_kg(volume_mm3: f64, density: f64) -> f64 {
     volume_mm3 / 1000.0 * density / 1000.0
@@ -282,6 +292,16 @@ mod tests {
         assert!(names("filament").contains(&"PETG"));
         assert_eq!(search("").len(), KINDS.len());
         assert!(names("unobtainium").is_empty());
+    }
+
+    #[test]
+    fn a_quick_add_word_is_guessed_as_a_kind_only_when_it_names_one() {
+        let named = |w: &str| guess(w).map(|k| k.name);
+        assert_eq!(named("pine"), Some("Pine"));
+        assert_eq!(named("ply"), Some("Birch plywood"));
+        assert_eq!(named("mdf"), Some("MDF"));
+        assert_eq!(named(""), None);
+        assert_eq!(named("cordura"), None);
     }
 
     /// A 300 x 200 x 18 mm board of birch ply weighs about 0.73 kg.
