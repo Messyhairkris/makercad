@@ -4,5 +4,7 @@
 *.png binary
 *.jpg binary
 *.ico binary
+# A golden PDF is compared byte for byte (cut_pdf.rs): never converted.
+*.pdf binary
 # Git runs these with sh; a carriage return in them breaks them on a Windows checkout.
 tools/hooks/* text eol=lf

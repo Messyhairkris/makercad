@@ -3379,6 +3379,7 @@ dependencies = [
  "mk-project",
  "mk-sancho",
  "mk-units",
+ "pdf-writer",
  "pollster 1.0.1",
  "resvg",
  "serde_json",

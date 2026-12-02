@@ -8,6 +8,7 @@
 //! ([`MakerApp::run`]).
 
 pub mod commands;
+pub mod cut_pdf;
 pub mod design;
 pub mod drafting;
 pub mod environments;
@@ -619,6 +620,46 @@ impl MakerApp {
         cut.done = done;
         cut.confirming = self.launch.cutting && cut.done.is_none();
         self.cut = Some(cut);
+    }
+
+    /// "Print the cut list": the plan as a PDF (`cut_pdf`) beside the projects, named for the
+    /// project, opened in the computer's own PDF viewer to print. Returns what to tell the person.
+    fn print_cut(&mut self) -> String {
+        let Some(cut) = self.cut.as_ref() else {
+            return "There is no cut plan to print.".into();
+        };
+        let name = self
+            .design
+            .as_ref()
+            .map_or_else(|| "Project".to_string(), |d| d.name.clone());
+        let pdf = cut_pdf::cut_list_pdf(cut, &name, &shell::today());
+        let file: String = name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || " -_".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = self
+            .projects_dir
+            .join(format!("{} cut list.pdf", file.trim()));
+        let written =
+            std::fs::create_dir_all(&self.projects_dir).and_then(|()| std::fs::write(&path, pdf));
+        if let Err(e) = written {
+            return format!("The cut list was not saved: {e}");
+        }
+        let shown = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match open_file(&path) {
+            Ok(()) => {
+                format!("The cut list is open to print, and saved as {shown} with your projects.")
+            }
+            Err(_) => format!("The cut list is saved as {shown} with your projects."),
+        }
     }
 
     /// "Yes, we've cut it": every board and sheet the plan cuts from comes off its workshop line
@@ -1964,6 +2005,10 @@ impl MakerApp {
                 let said = self.cut_done();
                 self.notice = Some((said, now + 8.0));
             }
+            Some(stock_cut::CutAction::Print) => {
+                let said = self.print_cut();
+                self.notice = Some((said, now + 8.0));
+            }
             Some(stock_cut::CutAction::Uncut) => {
                 if let Some(cut) = self.cut.as_mut() {
                     cut.done = None;
@@ -2300,6 +2345,17 @@ fn edge_click(design: &mut design::Design, task: &mut tools::TaskPanel, view: &e
             task.toggle(edge);
         }
     }
+}
+
+/// Opens `path` in the program the computer opens that kind of file with.
+fn open_file(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(path).spawn().map(|_| ())
 }
 
 /// The edge or corner a marking menu is open on, drawn as Round shows the edge under the

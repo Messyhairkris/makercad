@@ -1312,6 +1312,8 @@ pub enum CutAction {
     Cut,
     /// "Lay it out again" after cutting (the design changed): the workshop is not changed back.
     Uncut,
+    /// "Print the cut list": the plan as a PDF, opened to print.
+    Print,
 }
 
 /// A budget as typed: "$150" (a cap), "Only what I have" (nothing new; spend only if needed), or
@@ -1678,26 +1680,15 @@ pub fn show(
                 .show(ui, |ui| {
                     let width = ui.available_width().min(1180.0);
                     ui.set_max_width(width);
+                    // The heading with the page's buttons beside it; what the page does on its own
+                    // line under them, so the buttons never cover it.
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new("What it's cut from")
-                                    .size(22.0)
-                                    .strong()
-                                    .color(p.ink),
-                            );
-                            muted(
-                                ui,
-                                p,
-                                &format!(
-                                    "Each part from a board or sheet you have; the cuts laid out \
-                                     with a {} saw kerf, offcuts of {} or more kept, and what is \
-                                     short to buy.",
-                                    cut.rules.len(cut.rules.kerf_mm),
-                                    cut.rules.len(cut.rules.usable_mm)
-                                ),
-                            );
-                        });
+                        ui.label(
+                            RichText::new("What it's cut from")
+                                .size(22.0)
+                                .strong()
+                                .color(p.ink),
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let kept = cut.is_kept();
                             let label = if kept {
@@ -1717,6 +1708,18 @@ pub fn show(
                             if ui.add(plain_button(p, "Open My workshop")).clicked() {
                                 action = Some(CutAction::Workshop);
                             }
+                            if cut.done.is_none()
+                                && !cut.plan.parts.is_empty()
+                                && ui
+                                    .add(plain_button(p, "Print the cut list"))
+                                    .on_hover_text(
+                                        "Every board and sheet to scale with its parts on it, the \
+                                         parts and what to buy, as a PDF to print.",
+                                    )
+                                    .clicked()
+                            {
+                                action = Some(CutAction::Print);
+                            }
                             let can_cut = cut.done.is_none() && !cut.plan.parts.is_empty();
                             if can_cut
                                 && !cut.confirming
@@ -1732,6 +1735,16 @@ pub fn show(
                             }
                         });
                     });
+                    muted(
+                        ui,
+                        p,
+                        &format!(
+                            "Each part from a board or sheet you have; the cuts laid out with a {} \
+                             saw kerf, offcuts of {} or more kept, and what is short to buy.",
+                            cut.rules.len(cut.rules.kerf_mm),
+                            cut.rules.len(cut.rules.usable_mm)
+                        ),
+                    );
                     if let Some(hint) = &cut.hint {
                         muted(ui, p, hint);
                     }

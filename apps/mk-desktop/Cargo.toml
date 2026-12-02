@@ -49,6 +49,9 @@ resvg = { version = "0.50", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Engine commands take and return JSON.
 serde_json = "1"
+# The cut list on paper (cut_pdf.rs): the PDF writer SolidCraft's own sheet export uses, so the
+# same compiled crate.
+pdf-writer = "0.15"
 
 # SolidCraft's open crates (decision D25: path dependencies into the pinned checkout), the same
 # ones its app links apart from the brand-licensed four (ui-egui, ui-kit, look, theme) and the
