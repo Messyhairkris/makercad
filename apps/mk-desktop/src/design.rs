@@ -382,21 +382,37 @@ impl Design {
     /// answer in a task panel is one step, the same as a feature). If any step fails, the design
     /// goes back to how it was before the first, undo history included, and the error is returned.
     pub fn run_group(&mut self, label: &str, steps: &[(&str, Value)]) -> Result<(), String> {
+        self.run_group_with(label, |session| {
+            for (id, params) in steps {
+                session
+                    .execute(id, params)
+                    .map_err(|e| format!("{id}: {e}"))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// [`Design::run_group`] for steps that depend on what the earlier ones answered: `steps`
+    /// runs the engine's commands itself, and its error (already saying which command) is
+    /// returned after the design goes back to how it was.
+    pub fn run_group_with(
+        &mut self,
+        label: &str,
+        steps: impl FnOnce(&mut Session) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.edits = next_edit();
         let history = self.mark();
         let mark = self.session.undo.len();
         let was_empty = design_box(&self.session).is_none();
         let checkpoint = self.session.checkpoint();
-        for (id, params) in steps {
-            if let Err(e) = self.session.execute(id, params) {
-                let back = self.session.restore_checkpoint(checkpoint);
-                self.scene_dirty = true;
-                self.picture_dirty = true;
-                return Err(match back {
-                    Ok(()) => format!("{id}: {e}"),
-                    Err(b) => format!("{id}: {e} (and going back failed: {b})"),
-                });
-            }
+        if let Err(e) = steps(&mut self.session) {
+            let back = self.session.restore_checkpoint(checkpoint);
+            self.scene_dirty = true;
+            self.picture_dirty = true;
+            return Err(match back {
+                Ok(()) => e,
+                Err(b) => format!("{e} (and going back failed: {b})"),
+            });
         }
         self.session.drop_checkpoint(checkpoint);
         // The first step's snapshot is the design before the group: keep it, name it, and let
@@ -529,25 +545,82 @@ impl Design {
     }
 
     /// "Shape from points": a closed outline of straight sides through `corners` (mm, in order)
-    /// on `plane` (the bench, or a part's top or side), one undo step. The corners are where they
-    /// were clicked; the shape has no named sizes yet.
+    /// on `plane` (the bench, or a part's top or side), one undo step.
+    ///
+    /// Its sides are named sizes (doc 19 S10.4), so "Change a size" changes them in place: the
+    /// sides that are nearly level or upright are held so (SolidCraft's auto-constrain, without
+    /// dimensions), then each side's length is dimensioned in turn ("side1", "side2", …; for a
+    /// second shape "shape2_side1"), and a side the others already settle (the last two of an L)
+    /// is left as a reference, not a size. Whatever is still free (where the shape sits, how it
+    /// is turned) is then dimensioned by the engine, so the shape is fully settled.
     pub fn draw_shape_at(&mut self, corners: &[(f64, f64)], plane: &Plane) -> Result<(), String> {
         if corners.len() < 3 {
             return Err("a shape needs at least three corners".into());
         }
         let sketch = self.free_feature_name("Shape");
+        let prefix = match sketch.strip_prefix("Shape ") {
+            Some(n) => format!("shape{n}_"),
+            None => String::new(),
+        };
+        let of = match sketch.strip_prefix("Shape ") {
+            Some(n) => format!(" of shape {n}"),
+            None => String::new(),
+        };
+        let taken = self.size_names();
         let points: Vec<[f64; 2]> = corners.iter().map(|c| [c.0, c.1]).collect();
-        let done = self.run_group(
-            SHAPE_LABEL,
-            &[
-                ("sketch.create", plane.sketch(&sketch)),
-                (
-                    "sketch.line",
-                    serde_json::json!({"points": points, "closed": true}),
-                ),
-                ("sketch.finish", serde_json::json!({})),
-            ],
-        );
+        let n = corners.len();
+        let lengths: Vec<f64> = (0..n)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % n]);
+                (b.0 - a.0).hypot(b.1 - a.1)
+            })
+            .collect();
+        let create = plane.sketch(&sketch);
+        let done = self.run_group_with(SHAPE_LABEL, |s| {
+            let mut run = |id: &str, p: Value| s.execute(id, &p).map_err(|e| format!("{id}: {e}"));
+            run("sketch.create", create)?;
+            run(
+                "sketch.line",
+                serde_json::json!({"points": points, "closed": true}),
+            )?;
+            run(
+                "sketch.auto_constrain",
+                serde_json::json!({"dimensions": false}),
+            )?;
+            // Each side's length in turn; the engine says which are sizes of their own.
+            let mut sides = Vec::new();
+            for (i, mm) in lengths.iter().enumerate() {
+                let reply = run(
+                    "sketch.dimension",
+                    serde_json::json!({
+                        "entities": [format!("l{}", i + 1)],
+                        "type": "length",
+                        "value": mm,
+                        "if_redundant": "driven"
+                    }),
+                )?;
+                let driving = reply.get("redundant").is_none()
+                    && reply.get("driven").and_then(Value::as_bool) != Some(true);
+                if let (true, Some(param)) = (driving, reply.get("param").and_then(Value::as_str)) {
+                    sides.push((i + 1, param.to_string(), *mm));
+                }
+            }
+            run("sketch.auto_constrain", serde_json::json!({}))?;
+            run("sketch.finish", serde_json::json!({}))?;
+            for (i, param, mm) in sides {
+                let name = free_name(&taken, &format!("{prefix}side{i}"));
+                let next = if i == n { 1 } else { i + 1 };
+                let note = format!("Side {i}{of} (corner {i} to {next})");
+                let (id, add) = size_param(&name, mm, &note);
+                run(id, add)?;
+                // The side's own dimension now reads its named size.
+                run(
+                    "parameters.change",
+                    serde_json::json!({"changes": {(param): name}}),
+                )?;
+            }
+            Ok(())
+        });
         if done.is_ok() {
             self.outline_on = *plane;
         }
@@ -2421,6 +2494,75 @@ mod tests {
             volume(&mut d)
         );
         assert!(d.draw_shape_at(&l[..2], &Plane::BENCH).is_err());
+
+        // Its sides are named sizes: the first four, the last two being settled by them (its
+        // sides are held level and upright, and its first corner sits on the origin).
+        let sides: Vec<(String, f64)> = d
+            .sizes()
+            .into_iter()
+            .filter(|s| s.name.starts_with("side"))
+            .map(|s| (s.name, s.mm))
+            .collect();
+        let want = [
+            ("side1", 200.0),
+            ("side2", 50.0),
+            ("side3", 150.0),
+            ("side4", 100.0),
+        ];
+        assert_eq!(
+            sides,
+            want.map(|(n, mm)| (n.to_string(), mm)).to_vec(),
+            "{sides:?}"
+        );
+        let note = d
+            .sizes()
+            .into_iter()
+            .find(|s| s.name == "side1")
+            .map(|s| s.note);
+        assert_eq!(note.as_deref(), Some("Side 1 (corner 1 to 2)"));
+        // A longer bottom keeps the step 150 long, so the upright leg widens to 100.
+        d.set_sizes(&[("side1".into(), 250.0)]).expect("longer");
+        let area = 250.0 * 50.0 + 100.0 * 100.0;
+        assert!(
+            (volume(&mut d) - area * 18.0).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+    }
+
+    /// A shape with sides at an angle is settled too: each side a named size, and where it sits
+    /// and how it is turned held by the engine's own dimensions. A longer base makes the
+    /// triangle lower, its other sides kept.
+    #[test]
+    fn a_triangles_sides_are_named_sizes() {
+        let mut d = blank();
+        let t = [(10.0, 10.0), (110.0, 10.0), (60.0, 90.0)];
+        d.draw_shape_at(&t, &Plane::BENCH).expect("draws");
+        d.make_solid(18.0).expect("pulls up");
+        assert!((volume(&mut d) - 0.5 * 100.0 * 80.0 * 18.0).abs() < 1.0);
+        let names: Vec<String> = d.sizes().into_iter().map(|s| s.name).collect();
+        assert!(
+            ["side1", "side2", "side3"]
+                .iter()
+                .all(|n| names.contains(&n.to_string())),
+            "{names:?}"
+        );
+        d.set_sizes(&[("side1".into(), 120.0)])
+            .expect("a longer base");
+        // Sides 94.34 (sqrt 8900) over a 120 base: 72.80 (sqrt 5300) high.
+        let area = 0.5 * 120.0 * 5300.0_f64.sqrt();
+        assert!(
+            (volume(&mut d) - area * 18.0).abs() < 1.0,
+            "{}",
+            volume(&mut d)
+        );
+        // A second shape's sides are its own.
+        d.draw_shape_at(&[(200.0, 0.0), (300.0, 0.0), (250.0, 50.0)], &Plane::BENCH)
+            .expect("a second");
+        assert!(d
+            .sizes()
+            .iter()
+            .any(|s| s.name == "shape2_side1" && s.note == "Side 1 of shape 2 (corner 1 to 2)"));
     }
 
     /// An outline drawn on the part's top, made solid, is added onto that part as one piece, or
