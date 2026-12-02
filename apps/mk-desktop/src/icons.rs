@@ -1,24 +1,29 @@
 //! Icons drawn by the Crew from doc 18, rendered at runtime from their SVG.
 //!
-//! Each icon uses only doc 18's palette roles, so a look recolours it by exact match: on the
-//! Night Workshop look the ink turns light and the paper turns dark. Icons are rasterised once
-//! per (id, look, size) and kept as textures. An id with no SVG (or one that fails to render)
+//! Each icon is drawn in ink only (doc 19 S3.10), whatever colours the Crew drew it in (doc 18's
+//! roles): every line is the look's ink, a paper fill is the look's surface, and a coloured fill
+//! is a wash of ink, faint for a material or a tint, strong for the part the icon is about. So an
+//! icon reads by its shape and its darkness, never its hue, and on the Night Workshop look the
+//! ink turns light. The SVGs are kept as drawn. Icons are rasterised once per (id, look, size)
+//! and kept as textures. An id with no SVG (or one that fails to render)
 //! returns `None`, and the caller draws its painted stand-in, so the app never depends on an
 //! icon being present.
 
 use std::collections::HashMap;
 
-use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::icon_data::SVGS;
 use crate::theme::Look;
 
-/// The palette roles a dark look swaps: (light, dark).
-const NIGHT: &[(&str, &str)] = &[
-    ("#2B2A4C", "#F2EEE6"), // ink
-    ("#FFFDF7", "#2A2838"), // paper
-    ("#CFE3FA", "#3E4A6B"), // tint
-];
+/// The Crew's ink and paper (doc 18), drawn as the look's ink and surface.
+const CREW_INK: &str = "2B2A4C";
+const CREW_PAPER: &str = "FFFDF7";
+
+/// How much ink a fill of the Crew's other colours becomes: a material (tan) and a tint (light
+/// blue) are faint washes; any other colour marks the part the icon is about, a strong one.
+const WASHES: &[(&str, &str)] = &[("E8C9A8", "0.18"), ("CFE3FA", "0.08")];
+const STRONG: &str = "0.5";
 
 /// Rendered icons.
 #[derive(Default)]
@@ -54,22 +59,53 @@ impl Icons {
     }
 }
 
-/// `svg` with `look`'s colours for the palette roles.
+/// `svg` in `look`'s ink and surface only (S3.10).
 pub fn recolour(svg: &str, look: Look) -> String {
-    if !look.palette().dark {
-        return svg.to_string();
+    let p = look.palette();
+    ink_only(svg, &hex(p.ink), &hex(p.panel))
+}
+
+/// A colour as `#RRGGBB`.
+fn hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+/// `svg` with every `stroke="#…"` in `ink`, and every `fill="#…"` in `paper` (the Crew's paper),
+/// `ink` (their ink) or a wash of `ink` ([`WASHES`], else [`STRONG`]). `fill="none"` is left alone.
+pub fn ink_only(svg: &str, ink: &str, paper: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 128);
+    let mut rest = svg;
+    loop {
+        let next = ["fill=\"#", "stroke=\"#"]
+            .into_iter()
+            .filter_map(|key| rest.find(key).map(|i| (i, key)))
+            .min_by_key(|&(i, _)| i);
+        let Some((i, key)) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        let start = i + key.len();
+        let Some(len) = rest[start..].find('"') else {
+            out.push_str(rest);
+            return out;
+        };
+        let colour = rest[start..start + len].to_ascii_uppercase();
+        out.push_str(&rest[..i]);
+        if key.starts_with("stroke") {
+            out.push_str(&format!("stroke=\"{ink}\""));
+        } else if colour == CREW_PAPER {
+            out.push_str(&format!("fill=\"{paper}\""));
+        } else if colour == CREW_INK {
+            out.push_str(&format!("fill=\"{ink}\""));
+        } else {
+            let wash = WASHES
+                .iter()
+                .find(|(c, _)| *c == colour)
+                .map_or(STRONG, |(_, w)| *w);
+            out.push_str(&format!("fill=\"{ink}\" fill-opacity=\"{wash}\""));
+        }
+        rest = &rest[start + len + 1..];
     }
-    let mut out = svg.to_string();
-    // Swap through placeholders so a colour already swapped is not swapped back.
-    for (i, (light, _)) in NIGHT.iter().enumerate() {
-        out = out
-            .replace(light, &format!("@{i}@"))
-            .replace(&light.to_ascii_lowercase(), &format!("@{i}@"));
-    }
-    for (i, (_, dark)) in NIGHT.iter().enumerate() {
-        out = out.replace(&format!("@{i}@"), dark);
-    }
-    out
 }
 
 /// Rasterises a 64 x 64 viewBox SVG to `px` x `px`.
@@ -96,16 +132,61 @@ mod tests {
 
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="8" y="8" width="48" height="48" fill="#FFFDF7" stroke="#2B2A4C" stroke-width="4"/></svg>"##;
 
+    /// The look's ink and surface take the place of the Crew's: on paper in a light look, light
+    /// on dark on Night Workshop.
     #[test]
-    fn a_light_look_keeps_the_colours() {
-        assert_eq!(recolour(SVG, Look::Daydream), SVG);
+    fn an_icon_is_drawn_in_the_looks_ink_and_surface() {
+        let day = recolour(SVG, Look::Daydream);
+        let p = Look::Daydream.palette();
+        assert!(day.contains(&format!("fill=\"{}\"", hex(p.panel))), "{day}");
+        assert!(day.contains(&format!("stroke=\"{}\"", hex(p.ink))), "{day}");
+        let night = recolour(SVG, Look::NightWorkshop);
+        let p = Look::NightWorkshop.palette();
+        assert!(
+            night.contains(&format!("fill=\"{}\"", hex(p.panel))),
+            "{night}"
+        );
+        assert!(
+            night.contains(&format!("stroke=\"{}\"", hex(p.ink))),
+            "{night}"
+        );
     }
 
+    /// S3.10, no colour except ink: a coloured line is ink, a material's or a tint's fill a faint
+    /// wash of ink, the coloured part an icon is about a strong one, and "none" stays none.
     #[test]
-    fn the_night_look_swaps_ink_and_paper_without_swapping_back() {
-        let night = recolour(SVG, Look::NightWorkshop);
-        assert!(night.contains(r##"fill="#2A2838""##), "{night}");
-        assert!(night.contains(r##"stroke="#F2EEE6""##), "{night}");
+    fn colours_become_ink_and_washes_of_ink() {
+        let svg = r##"<svg><line stroke="#FF8A7A"/><rect fill="#e8c9a8" stroke="#2B2A4C"/><rect fill="#CFE3FA"/><rect fill="#FF8A7A"/><path fill="none"/></svg>"##;
+        assert_eq!(
+            ink_only(svg, "#111111", "#EEEEEE"),
+            r##"<svg><line stroke="#111111"/><rect fill="#111111" fill-opacity="0.18" stroke="#111111"/><rect fill="#111111" fill-opacity="0.08"/><rect fill="#111111" fill-opacity="0.5"/><path fill="none"/></svg>"##
+        );
+    }
+
+    /// Every icon the app ships renders in every look with no colour but the look's ink and
+    /// surface (S3.10).
+    #[test]
+    fn every_shipped_icon_is_ink_only_in_every_look() {
+        for look in Look::ALL {
+            let p = look.palette();
+            let (ink, paper) = (hex(p.ink), hex(p.panel));
+            for (id, svg) in SVGS {
+                let drawn = recolour(svg, look);
+                assert!(
+                    render(&drawn, 24).is_some(),
+                    "{id} does not render in {look:?}"
+                );
+                let mut rest = drawn.as_str();
+                while let Some(i) = rest.find('#') {
+                    let colour = &rest[i..(i + 7).min(rest.len())];
+                    assert!(
+                        colour == ink || colour == paper,
+                        "{id} has {colour} in {look:?}"
+                    );
+                    rest = &rest[i + 1..];
+                }
+            }
+        }
     }
 
     #[test]

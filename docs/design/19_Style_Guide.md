@@ -497,6 +497,10 @@ evidence):
 
 - The five colour roles and the three ladders, in every look (S3.3 to S3.9), held by
   `tools/style_lint.py`. The stage is flat `env`, not a sky; hover is never the accent.
+- Icons in ink only (S3.10, *2026-12-02*): the Crew's coloured icons are drawn at runtime in the
+  look's ink and surface, a material's or a tint's fill a faint wash of ink and the coloured part
+  an icon is about a strong one, so an icon reads by shape and darkness; the SVGs are kept as
+  drawn (`icons::ink_only`).
 - Alerts are a mark and a word as well as brick red (S3.5): the Findings panel's rows.
 - The cutting mat is graph paper, 10 mm and 50 mm lines (S3.12; the bench stage only).
 - Guided and Direct, one switch in the application bar right of undo and redo, remembered
