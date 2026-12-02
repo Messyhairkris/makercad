@@ -485,6 +485,52 @@ pub fn ribbon(
     act
 }
 
+/// What the marking menu offers on a part (S6.3): what is done to a part, then the view.
+pub const ON_PART: [Act; 7] = [
+    Act::OpenTool(Tool::Hole),
+    Act::OpenTool(Tool::Round),
+    Act::OpenTool(Tool::Sizes),
+    Act::OpenTool(Tool::Material),
+    Act::OpenTool(Tool::Space),
+    Act::OpenTool(Tool::Outline),
+    Act::FitView,
+];
+
+/// What the marking menu offers on empty space: what is drawn, then the view and Undo.
+pub const ON_SPACE: [Act; 7] = [
+    Act::OpenTool(Tool::Outline),
+    Act::OpenTool(Tool::Circle),
+    Act::OpenTool(Tool::Shape),
+    Act::OpenTool(Tool::Solid),
+    Act::Undo,
+    Act::FitView,
+    Act::LookFrom(StandardView::Top),
+];
+
+/// The marking menu (S6.3): a right-click on the canvas (a right-drag turns the view) offers at
+/// most eight commands, chosen by what is under the pointer, a part or empty space, and command
+/// search last. Each is the command search lists, with its key.
+pub fn marking_menu(ui: &mut Ui, commands: &[Command], on_part: bool) -> Option<Act> {
+    let mut act = None;
+    let items: &[Act] = if on_part { &ON_PART } else { &ON_SPACE };
+    for item in items {
+        let Some(c) = commands.iter().find(|c| c.act == *item) else {
+            continue;
+        };
+        let button = egui::Button::new(RichText::new(c.name).size(13.0)).shortcut_text(c.key);
+        if ui.add(button).clicked() {
+            act = Some(*item);
+        }
+    }
+    ui.separator();
+    let search =
+        egui::Button::new(RichText::new("Search for a command").size(13.0)).shortcut_text("S");
+    if ui.add(search).clicked() {
+        act = Some(Act::Search);
+    }
+    act
+}
+
 /// The timeline along the canvas's foot (S2.1): the design's steps in order, each its icon, with
 /// its name and what it is on hover; a step left out is dimmed. A click opens "Change a size",
 /// where every answer stays editable (S10.4).
@@ -1069,7 +1115,19 @@ pub fn title_block(ui: &Ui, kit: &Kit<'_>, canvas: Rect, m: &TitleModel<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{date_from_days, DESIGN_RIBBON};
+    use super::{date_from_days, DESIGN_RIBBON, ON_PART, ON_SPACE};
+
+    /// The marking menu holds at most eight (S6.3): seven commands that exist, and search.
+    #[test]
+    fn the_marking_menu_is_eight_live_commands_at_most() {
+        let all = commands::all(&[]);
+        for items in [ON_PART, ON_SPACE] {
+            assert!(items.len() < 8);
+            for item in items {
+                assert!(all.iter().any(|c| c.act == item), "{item:?} has no command");
+            }
+        }
+    }
     use crate::commands::{self, Act};
 
     /// Every tool on the ribbon is a live command (the same as search and its key), drawn with

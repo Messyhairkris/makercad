@@ -949,6 +949,26 @@ impl Design {
             .unwrap_or_default()
     }
 
+    /// The body under a point of the view (its name), by the engine's own exact pick: what a
+    /// right-click's marking menu is about.
+    pub fn body_at(&mut self, rect: Rect, at: egui::Pos2) -> Option<String> {
+        let (o, d) = self.camera.ray(
+            f64::from(at.x - rect.min.x),
+            f64::from(at.y - rect.min.y),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        let picked = self
+            .session
+            .execute(
+                "view.pick",
+                &serde_json::json!({"rays": [{"origin": [o.x, o.y, o.z], "dir": [d.x, d.y, d.z]}]}),
+            )
+            .ok()?;
+        let hit = picked.get("hits")?.as_array()?.first()?;
+        hit.get("body").and_then(Value::as_str).map(str::to_string)
+    }
+
     /// The edge of `body` a click at `at` in the view `rect` means: the view's ray meets the part
     /// (`view.pick`, on its exact faces, so an edge behind it is never taken), and the edge
     /// nearest that point is the one, when it shows within [`EDGE_REACH`] points of the pointer.

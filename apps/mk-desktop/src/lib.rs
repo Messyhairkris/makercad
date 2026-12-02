@@ -225,6 +225,8 @@ pub struct MakerApp {
     steps_pending: (u64, Vec<u8>),
     /// The stage whose skip cost the strip is saying now (S10.11): told once the step moves on.
     telling: Option<journey::Stage>,
+    /// Whether the open marking menu is about a part (else empty space).
+    marking_on_part: bool,
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -297,6 +299,7 @@ impl MakerApp {
             cut: None,
             steps_pending: (0, Vec::new()),
             telling: None,
+            marking_on_part: false,
             search: shell::Search::default(),
             examples,
             commands,
@@ -1590,6 +1593,20 @@ impl MakerApp {
                                 design.on_screen(view.rect, q)
                             });
                         }
+                        // The marking menu (S6.3): a right-click, not a right-drag (that turns the
+                        // view), offers what fits what is under the pointer.
+                        if view.secondary_clicked() {
+                            self.marking_on_part = view
+                                .interact_pointer_pos()
+                                .and_then(|at| design.body_at(view.rect, at))
+                                .is_some();
+                        }
+                        let on_part = self.marking_on_part;
+                        view.context_menu(|ui| {
+                            if let Some(a) = shell::marking_menu(ui, &self.commands, on_part) {
+                                acts.push(a);
+                            }
+                        });
                         // The space it goes in, faint, whenever its own panel is not open.
                         let asking = self
                             .task
