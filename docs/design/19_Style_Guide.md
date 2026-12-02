@@ -567,8 +567,9 @@ Not built yet, in the order the journey needs them:
    Create, Modify and Choose, each tool its command's icon) *and the timeline* (the features in
    order along the canvas's foot; a click changes their sizes) *and the marking menu* (a
    right-click: a part's set or empty space's, eight at most) *and the browser* (what it is
-   for, where it goes, parts shown or hidden, drawings, sizes). Left: an edge's and a point's
-   marking menus, rolling the timeline back.
+   for, where it goes, parts shown or hidden, drawings, sizes) *and an edge's and a corner's
+   marking menus* (the four sets S6.3 names; on an edge or a corner the menu says what it found,
+   shows it, and offers to round it). Left: rolling the timeline back.
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
    (S8.1); graph paper on the floor stage (*built 2026-12-02*: 100 mm squares, bolder every
    500 mm, or 3 in and a foot; SolidCraft's grid is gone). *Drawn dimensions

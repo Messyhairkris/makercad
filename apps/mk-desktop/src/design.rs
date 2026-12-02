@@ -1050,6 +1050,43 @@ impl Design {
         (reach <= EDGE_REACH).then_some(nearest)
     }
 
+    /// What a right-click at `at` in the view `rect` is on, for the marking menu (S6.3): a corner
+    /// of the part the tools work on (an end of its edge under the pointer, within
+    /// [`CORNER_REACH`] points), one of its edges (as [`Design::edge_at`] finds them), a face of a
+    /// part, or empty space.
+    pub fn under(&mut self, rect: Rect, at: egui::Pos2) -> Under {
+        let Some(body) = self.body_at(rect, at) else {
+            return Under::Space;
+        };
+        if self.top().map(|t| t.body).as_deref() != Some(body.as_str()) {
+            return Under::Face;
+        }
+        let Some(edge) = self.edge_at(rect, at, &body) else {
+            return Under::Face;
+        };
+        // A closed edge (a circle) starts where it ends: that is no corner.
+        if apart(edge.start, edge.end) > SAME_POINT {
+            for end in [edge.start, edge.end] {
+                if self
+                    .on_screen(rect, end)
+                    .is_some_and(|s| s.distance(at) <= CORNER_REACH)
+                {
+                    let edges = self.edges_meeting(&body, end).len();
+                    return Under::Corner { at: end, edges };
+                }
+            }
+        }
+        Under::Edge(edge)
+    }
+
+    /// The edges of `body` that start or end at `p`: the ones a corner joins.
+    pub fn edges_meeting(&mut self, body: &str, p: (f64, f64, f64)) -> Vec<PickedEdge> {
+        self.edges_of(body)
+            .into_iter()
+            .filter(|e| apart(e.start, p) <= SAME_POINT || apart(e.end, p) <= SAME_POINT)
+            .collect()
+    }
+
     /// A feature name not taken yet: `base`, then "`base` 2", "`base` 3".
     fn free_feature_name(&self, base: &str) -> String {
         let taken: Vec<&str> = self
@@ -1975,6 +2012,34 @@ impl Edges {
 /// How near the pointer must be to an edge, on screen, for a click to pick it (points).
 pub const EDGE_REACH: f32 = 12.0;
 
+/// How near the pointer must be to a corner, on screen, for a right-click to mean the corner and
+/// not the edge (points).
+pub const CORNER_REACH: f32 = 10.0;
+
+/// Two points of the part closer than this are one (mm): the kernel's ends of two edges meet
+/// to far better than a hundredth.
+const SAME_POINT: f64 = 0.01;
+
+/// How far apart two points are (mm).
+fn apart(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
+}
+
+/// What the pointer is on, for the marking menu: S6.3 gives a face, an edge, a point and empty
+/// space each their own set. An edge and a corner are of the part the tools work on (the newest
+/// shown); any part's face is a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under {
+    /// Nothing: the bench, the floor, the sky.
+    Space,
+    /// A part, away from the edges a click would take.
+    Face,
+    /// One edge of the part.
+    Edge(PickedEdge),
+    /// A corner of the part: where it is (mm), and how many edges meet there.
+    Corner { at: (f64, f64, f64), edges: usize },
+}
+
 /// One edge of a part as the kernel lists it: where it starts, the point halfway along it (which
 /// names it to `solid.fillet`), and where it ends (mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2006,6 +2071,17 @@ impl PickedEdge {
             ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2) + (p.2 - q.2).powi(2)).sqrt()
         };
         to(self.start, self.mid).min(to(self.mid, self.end))
+    }
+
+    /// How long the edge is (mm), along its two pieces: exact for a straight edge, short of a
+    /// curved one.
+    pub fn length(&self) -> f64 {
+        apart(self.start, self.mid) + apart(self.mid, self.end)
+    }
+
+    /// Whether the edge is straight: its middle on the line from end to end.
+    pub fn is_straight(&self) -> bool {
+        self.length() - apart(self.start, self.end) <= SAME_POINT
     }
 
     /// Whether this is the same edge as `other` (the same middle, to a hundredth of a mm).
@@ -2901,6 +2977,50 @@ mod tests {
         assert!(
             d.round_over(Edges::Picked, 5.0, &[]).is_err(),
             "nothing picked, nothing rounded"
+        );
+    }
+
+    /// A right-click finds what it is on (S6.3): near the board's front edge, that edge, 300 mm
+    /// and straight; near its front right corner, that corner, where three edges meet; in the
+    /// middle of the top, the face; off the board, empty space. The three edges at the corner
+    /// round over together.
+    #[test]
+    fn a_right_click_is_on_a_corner_an_edge_a_face_or_nothing() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        let mut d = board();
+        d.fit_view();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let near = d.on_screen(rect, (0.0, -98.0, 18.0)).expect("seen");
+        let Under::Edge(edge) = d.under(rect, near) else {
+            panic!("not an edge: {:?}", d.under(rect, near));
+        };
+        assert!((edge.mid.1 + 100.0).abs() < 1e-6, "{edge:?}");
+        assert!(edge.is_straight());
+        assert!((edge.length() - 300.0).abs() < 1e-6, "{}", edge.length());
+
+        let corner = d.on_screen(rect, (149.0, -99.0, 18.0)).expect("seen");
+        assert_eq!(
+            d.under(rect, corner),
+            Under::Corner {
+                at: (150.0, -100.0, 18.0),
+                edges: 3
+            }
+        );
+        let middle = d.on_screen(rect, (0.0, 0.0, 18.0)).expect("seen");
+        assert_eq!(d.under(rect, middle), Under::Face);
+        assert_eq!(d.under(rect, pos2(5.0, 5.0)), Under::Space);
+
+        let body = d.top().expect("a part").body;
+        let meeting = d.edges_meeting(&body, (150.0, -100.0, 18.0));
+        assert_eq!(meeting.len(), 3);
+        d.round_over(Edges::Picked, 3.0, &meeting)
+            .expect("rounds the corner's three edges");
+        let taken = board_mm3 - volume(&mut d);
+        // At least the three edges' sections along them, less what two of them share.
+        let along = (1.0 - std::f64::consts::FRAC_PI_4) * 9.0 * (300.0 + 200.0 + 18.0);
+        assert!(
+            taken > along * 0.9 && taken < along * 1.1,
+            "{taken} vs {along}"
         );
     }
 

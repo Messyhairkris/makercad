@@ -15,6 +15,7 @@ use egui::{
 use solidcraft_viewport::StandardView;
 
 use crate::commands::{self, Act, Command, Later, Units};
+use crate::design::Under;
 use crate::environments::{Env, MORE};
 use crate::icons::Icons;
 use crate::journey::{Stage, State, Step};
@@ -625,19 +626,80 @@ pub const ON_SPACE: [Act; 7] = [
     Act::LookFrom(StandardView::Top),
 ];
 
+/// What the marking menu offers on what is under the pointer (S6.3): on a part's face,
+/// [`ON_PART`]; on empty space, [`ON_SPACE`]; on an edge of the part, that edge rounded over, then
+/// a size, what it is made of, its sizes drawn and the view; on a corner, the edges that meet there
+/// rounded over, then a size, its sizes drawn and the view.
+pub fn marking_items(under: Under) -> Vec<Act> {
+    match under {
+        Under::Space => ON_SPACE.to_vec(),
+        Under::Face => ON_PART.to_vec(),
+        Under::Edge(edge) => vec![
+            Act::RoundEdge(edge),
+            Act::OpenTool(Tool::Sizes),
+            Act::OpenTool(Tool::Material),
+            Act::ShowSizes,
+            Act::FitView,
+        ],
+        Under::Corner { at, .. } => vec![
+            Act::RoundCorner(at),
+            Act::OpenTool(Tool::Sizes),
+            Act::ShowSizes,
+            Act::FitView,
+        ],
+    }
+}
+
+/// A marking menu item's name and key: the command search lists, or, for what is done to the edge
+/// or corner under the pointer, its own words (with F, Round over's key).
+pub fn marking_words(item: Act, commands: &[Command]) -> Option<(&'static str, &'static str)> {
+    match item {
+        Act::RoundEdge(_) => Some(("Round this edge", "F")),
+        Act::RoundCorner(_) => Some(("Round the edges that meet here", "F")),
+        _ => commands
+            .iter()
+            .find(|c| c.act == item)
+            .map(|c| (c.name, c.key)),
+    }
+}
+
+/// What the marking menu says it was opened on, where the target is small enough to miss: "An
+/// edge, 300 mm long", "A curved edge", "A corner where 3 edges meet". Nothing on a face or on
+/// empty space.
+pub fn marking_heading(under: Under, system: mk_units::system::System) -> Option<String> {
+    match under {
+        Under::Edge(edge) if edge.is_straight() => Some(format!(
+            "An edge, {} long",
+            mk_units::system::show(edge.length(), system)
+        )),
+        Under::Edge(_) => Some("A curved edge".into()),
+        Under::Corner { edges, .. } => Some(format!("A corner where {edges} edges meet")),
+        Under::Space | Under::Face => None,
+    }
+}
+
 /// The marking menu (S6.3): a right-click on the canvas (a right-drag turns the view) offers at
-/// most eight commands, chosen by what is under the pointer, a part or empty space, and command
-/// search last. Each is the command search lists, with its key.
-pub fn marking_menu(ui: &mut Ui, commands: &[Command], on_part: bool) -> Option<Act> {
+/// most eight commands, chosen by what is under the pointer ([`marking_items`]), and command
+/// search last. Each is the command search lists, with its key; on an edge or a corner, the menu
+/// says first what it found.
+pub fn marking_menu(
+    ui: &mut Ui,
+    commands: &[Command],
+    under: Under,
+    system: mk_units::system::System,
+) -> Option<Act> {
     let mut act = None;
-    let items: &[Act] = if on_part { &ON_PART } else { &ON_SPACE };
-    for item in items {
-        let Some(c) = commands.iter().find(|c| c.act == *item) else {
+    if let Some(heading) = marking_heading(under, system) {
+        ui.label(RichText::new(heading).size(11.0).weak());
+        ui.separator();
+    }
+    for item in marking_items(under) {
+        let Some((name, key)) = marking_words(item, commands) else {
             continue;
         };
-        let button = egui::Button::new(RichText::new(c.name).size(13.0)).shortcut_text(c.key);
+        let button = egui::Button::new(RichText::new(name).size(13.0)).shortcut_text(key);
         if ui.add(button).clicked() {
-            act = Some(*item);
+            act = Some(item);
         }
     }
     ui.separator();
@@ -1245,18 +1307,53 @@ pub fn title_block(ui: &Ui, kit: &Kit<'_>, canvas: Rect, m: &TitleModel<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{date_from_days, DESIGN_RIBBON, ON_PART, ON_SPACE};
+    use super::{date_from_days, marking_heading, marking_items, marking_words, DESIGN_RIBBON};
+    use crate::design::{PickedEdge, Under};
+    use mk_units::system::System;
 
-    /// The marking menu holds at most eight (S6.3): seven commands that exist, and search.
+    /// The marking menu holds at most eight (S6.3): seven commands at most, each named, and
+    /// search; each of the four places gives its own set, and an edge's or a corner's starts with
+    /// rounding it.
     #[test]
     fn the_marking_menu_is_eight_live_commands_at_most() {
         let all = commands::all(&[]);
-        for items in [ON_PART, ON_SPACE] {
-            assert!(items.len() < 8);
+        let edge = PickedEdge {
+            start: (0.0, 0.0, 18.0),
+            mid: (150.0, 0.0, 18.0),
+            end: (300.0, 0.0, 18.0),
+        };
+        let corner = Under::Corner {
+            at: (0.0, 0.0, 18.0),
+            edges: 3,
+        };
+        let places = [Under::Space, Under::Face, Under::Edge(edge), corner];
+        let sets: Vec<Vec<Act>> = places.iter().map(|&u| marking_items(u)).collect();
+        for (place, items) in places.iter().zip(&sets) {
+            assert!(items.len() < 8, "{place:?}");
             for item in items {
-                assert!(all.iter().any(|c| c.act == item), "{item:?} has no command");
+                assert!(marking_words(*item, &all).is_some(), "{item:?} has no name");
             }
         }
+        for (i, a) in sets.iter().enumerate() {
+            for b in &sets[i + 1..] {
+                assert_ne!(a, b, "two places give the same set");
+            }
+        }
+        assert_eq!(sets[2][0], Act::RoundEdge(edge));
+        assert_eq!(sets[3][0], Act::RoundCorner((0.0, 0.0, 18.0)));
+        assert_eq!(
+            marking_heading(Under::Edge(edge), System::Metric).as_deref(),
+            Some("An edge, 300 mm long")
+        );
+        assert_eq!(
+            marking_heading(Under::Edge(edge), System::Imperial).as_deref(),
+            Some("An edge, 11 13/16\" long")
+        );
+        assert_eq!(
+            marking_heading(corner, System::Metric).as_deref(),
+            Some("A corner where 3 edges meet")
+        );
+        assert_eq!(marking_heading(Under::Face, System::Metric), None);
     }
     use crate::commands::{self, Act};
 

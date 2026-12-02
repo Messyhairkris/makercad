@@ -652,6 +652,15 @@ impl TaskPanel {
         panel
     }
 
+    /// "Round over" with `edges` already picked (the marking menu on an edge or a corner): set to
+    /// "The ones I click", so a click on the part picks more or puts one back.
+    pub fn round_picked(top: Top, system: System, edges: Vec<PickedEdge>) -> Self {
+        let mut panel = Self::round(top, system);
+        panel.edges = Edges::Picked;
+        panel.picked = edges;
+        panel
+    }
+
     /// "Drill a hole" into the part whose top is `top`: 5 mm (3/16 in) across, in the middle of
     /// its top, each place measured from the left and the front edge, right through. Its fourth
     /// box, how deep, counts only once the hole stops short (half the part, to start).

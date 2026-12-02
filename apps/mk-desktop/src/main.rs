@@ -5,7 +5,7 @@
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
 //!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round [--on top|front|right|back|left]] [--fit]]
-//!          [--frame [--copies N] [--saw NAME]] [--inches]
+//!          [--frame [--copies N] [--saw NAME]] [--inches] [--marking edge|corner|face|space]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -69,6 +69,7 @@ struct Args {
     high: Option<f64>,
     copies: Option<u32>,
     saw: Option<String>,
+    marking: Option<String>,
     browser: bool,
     sizes: bool,
     search: Option<String>,
@@ -108,6 +109,7 @@ fn parse_args() -> Result<Args, String> {
         high: None,
         copies: None,
         saw: None,
+        marking: None,
         browser: false,
         sizes: false,
         search: None,
@@ -217,6 +219,15 @@ fn parse_args() -> Result<Args, String> {
                 a.copies = Some(mk_desktop::stock_cut::copies_from(&v)?);
             }
             "--saw" => a.saw = Some(value()?),
+            "--marking" => {
+                let v = value()?;
+                if !["edge", "corner", "face", "space"].contains(&v.as_str()) {
+                    return Err(format!(
+                        "--marking takes edge, corner, face or space, not {v}"
+                    ));
+                }
+                a.marking = Some(v);
+            }
             "--browser" => a.browser = true,
             "--sizes" => a.sizes = true,
             "--search" => a.search = Some(value()?),
@@ -340,6 +351,7 @@ fn main() {
         high: args.high,
         copies: args.copies,
         saw: args.saw,
+        marking: args.marking,
         browser: args.browser,
         sizes: args.sizes,
     };

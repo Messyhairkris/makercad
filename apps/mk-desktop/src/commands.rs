@@ -133,6 +133,11 @@ pub enum Act {
     Skip(crate::journey::Stage),
     /// Open a modelling tool's task panel (doc 19 S2.4).
     OpenTool(crate::tools::Tool),
+    /// "Round over" with this edge picked (the marking menu on an edge).
+    RoundEdge(crate::design::PickedEdge),
+    /// "Round over" with the edges that meet at this corner picked (mm; the marking menu on a
+    /// corner).
+    RoundCorner((f64, f64, f64)),
     /// Not built yet.
     Later(Later),
 }

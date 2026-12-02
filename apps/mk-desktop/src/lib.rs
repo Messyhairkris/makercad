@@ -120,6 +120,9 @@ pub struct Launch {
     pub copies: Option<u32>,
     /// With `frame`: cut with the workshop's saw of this name (`--saw NAME`).
     pub saw: Option<String>,
+    /// Show the marking menu open on the part's edge, corner or face, or on empty space, as a
+    /// right-click there would (`--marking edge|corner|face|space`, for screenshots).
+    pub marking: Option<String>,
     /// Start with the browser shown (`--browser`).
     pub browser: bool,
     /// Start with the overall sizes drawn (`--sizes`).
@@ -232,7 +235,8 @@ pub struct MakerApp {
     /// The stage whose skip cost the strip is saying now (S10.11): told once the step moves on.
     telling: Option<journey::Stage>,
     /// Whether the open marking menu is about a part (else empty space).
-    marking_on_part: bool,
+    /// What the last right-click on the canvas was on: the marking menu's set (S6.3).
+    marking: design::Under,
     /// Whether the browser is shown (S2.1).
     browser: bool,
     /// Whether the design's overall sizes are drawn on the canvas (S3.14).
@@ -311,7 +315,7 @@ impl MakerApp {
             cut: None,
             steps_pending: (0, Vec::new()),
             telling: None,
-            marking_on_part: false,
+            marking: design::Under::Space,
             browser: launch.browser,
             show_sizes: launch.sizes,
             browser_sizes: (0, Vec::new()),
@@ -990,6 +994,23 @@ impl MakerApp {
                             .into(),
                         now + 6.0,
                     ));
+                }
+            }
+            // The marking menu on an edge or a corner: "Round over" with what was under the
+            // pointer picked.
+            Act::RoundEdge(_) | Act::RoundCorner(_) => {
+                let system = self.units_now().system();
+                if let Some(design) = self.design.as_mut() {
+                    if let Some(top) = design.top() {
+                        let edges = match act {
+                            Act::RoundEdge(edge) => vec![edge],
+                            Act::RoundCorner(at) => design.edges_meeting(&top.body, at),
+                            _ => Vec::new(),
+                        };
+                        self.task = Some(tools::TaskPanel::round_picked(top, system, edges));
+                        self.env = Env::Design;
+                        self.screen = Screen::Design;
+                    }
                 }
             }
             // An open project measures in its own system (D34): the choice is its. With none
@@ -1695,17 +1716,53 @@ impl MakerApp {
                         // The marking menu (S6.3): a right-click, not a right-drag (that turns the
                         // view), offers what fits what is under the pointer.
                         if view.secondary_clicked() {
-                            self.marking_on_part = view
+                            self.marking = view
                                 .interact_pointer_pos()
-                                .and_then(|at| design.body_at(view.rect, at))
-                                .is_some();
+                                .map_or(design::Under::Space, |at| design.under(view.rect, at));
                         }
-                        let on_part = self.marking_on_part;
-                        view.context_menu(|ui| {
-                            if let Some(a) = shell::marking_menu(ui, &self.commands, on_part) {
-                                acts.push(a);
-                            }
-                        });
+                        let under = self.marking;
+                        let open = view
+                            .context_menu(|ui| {
+                                if let Some(a) =
+                                    shell::marking_menu(ui, &self.commands, under, system)
+                                {
+                                    acts.push(a);
+                                }
+                            })
+                            .is_some();
+                        // `--marking`: the menu shown open where a right-click would open it.
+                        let pinned = self
+                            .launch
+                            .marking
+                            .as_deref()
+                            .and_then(|kind| marking_spot(design, kind))
+                            .and_then(|q| design.on_screen(view.rect, q));
+                        if let Some(at) = pinned {
+                            let under = design.under(view.rect, at);
+                            egui::Area::new(egui::Id::unique("pinned-marking-menu"))
+                                .fixed_pos(at + egui::vec2(4.0, 4.0))
+                                .order(egui::Order::Foreground)
+                                .show(ui.ctx(), |ui| {
+                                    egui::Frame::menu(ui.style()).show(ui, |ui| {
+                                        // Drawn as egui draws the right-click menu.
+                                        egui::containers::menu::menu_style(ui.style_mut());
+                                        ui.set_max_width(260.0);
+                                        if let Some(a) =
+                                            shell::marking_menu(ui, &self.commands, under, system)
+                                        {
+                                            acts.push(a);
+                                        }
+                                    });
+                                });
+                            paint_under(&ui.painter_at(view.rect), under, &p, |q| {
+                                design.on_screen(view.rect, q)
+                            });
+                        } else if open {
+                            // The edge or corner the open menu is about, as Round's pick shows it.
+                            paint_under(&ui.painter_at(view.rect), under, &p, |q| {
+                                design.on_screen(view.rect, q)
+                            });
+                        }
                         // How big it is, drawn as dimensions (S3.14), while asked for and no panel
                         // draws its own.
                         if self.show_sizes && self.task.is_none() && design.has_body() {
@@ -2133,6 +2190,49 @@ fn edge_click(design: &mut design::Design, task: &mut tools::TaskPanel, view: &e
         if let Some(edge) = task.hover {
             task.toggle(edge);
         }
+    }
+}
+
+/// The edge or corner a marking menu is open on, drawn as Round shows the edge under the
+/// pointer: the edge in a plain line, a corner as a dot. Nothing for a face or empty space.
+fn paint_under(
+    painter: &egui::Painter,
+    under: design::Under,
+    p: &theme::Palette,
+    to_screen: impl Fn((f64, f64, f64)) -> Option<egui::Pos2>,
+) {
+    match under {
+        design::Under::Edge(edge) => {
+            let shown: Option<Vec<_>> = edge.polyline().iter().map(|&q| to_screen(q)).collect();
+            if let Some(shown) = shown {
+                painter.add(egui::Shape::line(
+                    shown,
+                    egui::Stroke::new(theme::line::EDGE, p.ink),
+                ));
+            }
+        }
+        design::Under::Corner { at, .. } => {
+            if let Some(c) = to_screen(at) {
+                painter.circle_filled(c, 3.5, p.ink);
+            }
+        }
+        design::Under::Face | design::Under::Space => {}
+    }
+}
+
+/// Where `--marking` opens the menu on the newest part (mm): just inside the middle of its front
+/// top edge (`edge`), its front right top corner (`corner`), the middle of its top (`face`), or
+/// clear of it on the bench (`space`).
+fn marking_spot(design: &mut design::Design, kind: &str) -> Option<(f64, f64, f64)> {
+    let top = design.top()?;
+    let (w, d) = (top.max.0 - top.min.0, top.max.1 - top.min.1);
+    let middle = ((top.min.0 + top.max.0) / 2.0, (top.min.1 + top.max.1) / 2.0);
+    match kind {
+        "edge" => Some((middle.0, top.min.1 + d * 0.02, top.z)),
+        "corner" => Some((top.max.0 - w * 0.01, top.min.1 + d * 0.01, top.z)),
+        "face" => Some((middle.0, middle.1, top.z)),
+        "space" => Some((top.max.0 + w * 0.4, top.min.1 - d * 0.4, top.base)),
+        _ => None,
     }
 }
 
