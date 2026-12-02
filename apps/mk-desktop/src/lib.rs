@@ -118,6 +118,8 @@ pub struct Launch {
     pub high: Option<f64>,
     /// With `frame`: make this many of it (`--copies N`).
     pub copies: Option<u32>,
+    /// With `frame`: cut with the workshop's saw of this name (`--saw NAME`).
+    pub saw: Option<String>,
     /// Start with the browser shown (`--browser`).
     pub browser: bool,
     /// Start with the overall sizes drawn (`--sizes`).
@@ -402,9 +404,16 @@ impl MakerApp {
                                 currency: "USD".into(),
                                 spend_only_if_needed: false,
                             });
-                            // `--copies N`: a plan for that many frames, as "How many?" makes.
-                            if let Some(n) = app.launch.copies {
-                                let plan = serde_json::json!({ "version": 1, "copies": n });
+                            // `--copies N`: a plan for that many frames, as "How many?" makes;
+                            // `--saw NAME`: cut with that saw, as "Cut with" does.
+                            if app.launch.copies.is_some() || app.launch.saw.is_some() {
+                                let mut plan = serde_json::json!({ "version": 1 });
+                                if let Some(n) = app.launch.copies {
+                                    plan["copies"] = n.into();
+                                }
+                                if let Some(saw) = &app.launch.saw {
+                                    plan["saw"] = saw.as_str().into();
+                                }
                                 put_entry(
                                     &mut project,
                                     stock_cut::PLAN_ENTRY,
@@ -517,11 +526,12 @@ impl MakerApp {
         };
         let stamp = design.edits();
         let id = design.id();
-        if self
-            .cut
-            .as_ref()
-            .is_some_and(|c| c.stamp == stamp && c.rules == rules)
-        {
+        // The kerf is the chosen saw's, when one was chosen; the rest are the project's.
+        let fresh = |c: &stock_cut::StockCut| {
+            let kerf_mm = c.saw.as_ref().map_or(rules.kerf_mm, |s| s.kerf_mm);
+            c.stamp == stamp && c.rules == stock_cut::Rules { kerf_mm, ..rules }
+        };
+        if self.cut.as_ref().is_some_and(fresh) {
             return;
         }
         // Another design starts from its own project's plan, not this one's choices.
@@ -529,10 +539,17 @@ impl MakerApp {
             self.cut = None;
         }
         let parts = design.parts();
-        let workshop = quest_screen::library_path()
+        let library = quest_screen::library_path()
             .filter(|path| path.exists())
-            .and_then(|path| mk_inventory::library::Library::open(&path).ok())
+            .and_then(|path| mk_inventory::library::Library::open(&path).ok());
+        let workshop = library
+            .as_ref()
             .and_then(|library| library.materials().ok())
+            .unwrap_or_default();
+        let saws = library
+            .as_ref()
+            .and_then(|library| library.tools().ok())
+            .map(|tools| stock_cut::saws(&tools))
             .unwrap_or_default();
         let entry = |name: &str| {
             self.project.as_ref().and_then(|p| {
@@ -550,20 +567,38 @@ impl MakerApp {
                     .collect()
             })
             .unwrap_or_default();
-        let (choices, kept, ordered, copies) = match self.cut.take() {
-            Some(before) => (before.choices, before.kept, before.ordered, before.copies),
+        let (choices, kept, ordered, copies, saw) = match self.cut.take() {
+            Some(before) => (
+                before.choices,
+                before.kept,
+                before.ordered,
+                before.copies,
+                before.saw.map(|s| s.label),
+            ),
             None => match entry(stock_cut::PLAN_ENTRY) {
                 Some(bytes) => {
                     let kept = stock_cut::read_plan(&bytes);
-                    (kept.choices, Some(kept.names), kept.ordered, kept.copies)
+                    (
+                        kept.choices,
+                        Some(kept.names),
+                        kept.ordered,
+                        kept.copies,
+                        kept.saw,
+                    )
                 }
-                None => (Default::default(), None, Default::default(), 1),
+                None => (Default::default(), None, Default::default(), 1, None),
             },
         };
+        // The saw chosen before, while the workshop still has it.
+        let saw = saw.and_then(|label| saws.iter().find(|s| s.label == label).cloned());
         let sources = stock_cut::sources(&workshop, &own);
         let mut cut = stock_cut::StockCut::new(stamp, parts, sources, choices, kept, rules);
         cut.design = id;
         cut.ordered = ordered;
+        cut.saws = saws;
+        if saw.is_some() {
+            cut.cut_with(saw);
+        }
         if copies > 1 {
             cut.set_copies(copies);
         }
@@ -710,6 +745,7 @@ impl MakerApp {
                     &cut.choices,
                     &cut.ordered,
                     cut.copies,
+                    cut.saw.as_ref(),
                 );
                 put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }

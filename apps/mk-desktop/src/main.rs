@@ -5,7 +5,7 @@
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
 //!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round [--on top|front|right|back|left]] [--fit]]
-//!          [--frame [--copies N]] [--inches]
+//!          [--frame [--copies N] [--saw NAME]] [--inches]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -68,6 +68,7 @@ struct Args {
     on: Option<mk_desktop::design::Side>,
     high: Option<f64>,
     copies: Option<u32>,
+    saw: Option<String>,
     browser: bool,
     sizes: bool,
     search: Option<String>,
@@ -106,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
         on: None,
         high: None,
         copies: None,
+        saw: None,
         browser: false,
         sizes: false,
         search: None,
@@ -214,6 +216,7 @@ fn parse_args() -> Result<Args, String> {
                 let v = value()?;
                 a.copies = Some(mk_desktop::stock_cut::copies_from(&v)?);
             }
+            "--saw" => a.saw = Some(value()?),
             "--browser" => a.browser = true,
             "--sizes" => a.sizes = true,
             "--search" => a.search = Some(value()?),
@@ -336,6 +339,7 @@ fn main() {
         on: args.on,
         high: args.high,
         copies: args.copies,
+        saw: args.saw,
         browser: args.browser,
         sizes: args.sizes,
     };

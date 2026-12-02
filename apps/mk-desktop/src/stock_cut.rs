@@ -930,6 +930,7 @@ pub fn plan_json(
     choices: &BTreeMap<String, Choice>,
     ordered: &BTreeSet<String>,
     copies: u32,
+    saw: Option<&Saw>,
 ) -> Vec<u8> {
     let parts: Vec<Value> = plan
         .parts
@@ -949,7 +950,11 @@ pub fn plan_json(
             })
         })
         .collect();
-    let kept = json!({ "version": 1, "copies": copies, "parts": parts, "ordered": ordered });
+    let mut kept = json!({ "version": 1, "copies": copies, "parts": parts, "ordered": ordered });
+    if let Some(saw) = saw {
+        kept["saw"] = json!(saw.label);
+        kept["kerf_mm"] = json!(saw.kerf_mm);
+    }
     serde_json::to_vec_pretty(&kept).unwrap_or_default()
 }
 
@@ -961,6 +966,8 @@ pub struct Kept {
     pub names: Vec<String>,
     pub ordered: BTreeSet<String>,
     pub copies: u32,
+    /// The saw the cuts were laid out for (its name), when one was chosen.
+    pub saw: Option<String>,
 }
 
 impl Default for Kept {
@@ -970,6 +977,7 @@ impl Default for Kept {
             names: Vec::new(),
             ordered: BTreeSet::new(),
             copies: 1,
+            saw: None,
         }
     }
 }
@@ -1006,16 +1014,79 @@ pub fn read_plan(bytes: &[u8]) -> Kept {
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| (1..=MAX_COPIES).contains(n))
         .unwrap_or(1);
+    let saw = value["saw"].as_str().map(String::from);
     Kept {
         choices,
         names,
         ordered,
         copies,
+        saw,
     }
 }
 
 /// The most of one design a plan is made for.
 pub const MAX_COPIES: u32 = 100;
+
+/// What a cut with a saw of a kind (the taxonomy's id) takes away, typically (mm): the blade's
+/// width with its set. `None` for a tool that is not a saw. Blades vary; these are the usual
+/// ones, and the page says "about". (The taxonomy's panel saw is the wall-mounted machine, with
+/// a table saw's blade.)
+pub fn saw_kerf(kind: &str) -> Option<f64> {
+    match kind {
+        "table_saw" | "panel_saw" => Some(3.2),
+        "miter_saw" => Some(2.8),
+        "circular_saw" | "track_saw" => Some(2.4),
+        "jigsaw" => Some(1.5),
+        "hand_saw" => Some(1.3),
+        "band_saw" | "hacksaw" => Some(1.0),
+        "backsaw" => Some(0.8),
+        "coping_saw" | "scroll_saw" => Some(0.6),
+        _ => None,
+    }
+}
+
+/// A saw in the workshop the cuts can be made with: what it is called, and its kerf (mm).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saw {
+    pub label: String,
+    pub kerf_mm: f64,
+}
+
+/// The saws among the workshop's tools that can be used (owned, shared or at the makerspace: not
+/// one only wished for), each with its typical kerf, widest first (the one a cut list is usually
+/// made for), named as the workshop names them.
+pub fn saws(tools: &[mk_inventory::library::Tool]) -> Vec<Saw> {
+    saws_named(
+        tools
+            .iter()
+            .filter(|t| t.access != mk_inventory::taxonomy_data::Access::Wishlist)
+            .map(|t| (t.kind.as_str(), t.label.as_str())),
+    )
+}
+
+/// [`saws`] from each tool's (kind, name).
+pub fn saws_named<'a>(tools: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Saw> {
+    let mut saws: Vec<Saw> = tools
+        .into_iter()
+        .filter_map(|(kind, label)| {
+            let kerf_mm = saw_kerf(kind)?;
+            let label = if label.trim().is_empty() {
+                mk_inventory::taxonomy::tool(kind)
+                    .map_or_else(|| kind.replace('_', " "), |t| t.name.to_string())
+            } else {
+                label.trim().to_string()
+            };
+            Some(Saw { label, kerf_mm })
+        })
+        .collect();
+    saws.sort_by(|a, b| {
+        b.kerf_mm
+            .total_cmp(&a.kerf_mm)
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    saws.dedup_by(|a, b| a.label == b.label);
+    saws
+}
 
 /// `parts` `copies` times: the first as they are, each copy after it named for its number
 /// ("Post 1 (2)"), with the choice made for the part unless the copy has one of its own.
@@ -1079,6 +1150,10 @@ pub struct StockCut {
     pub copies: u32,
     /// How many as it is being typed, while it is being changed.
     pub copies_text: Option<String>,
+    /// The saws in the workshop, and the one the cuts are laid out for (`None`: a typical
+    /// 1/8 in blade, the rules' own kerf).
+    pub saws: Vec<Saw>,
+    pub saw: Option<Saw>,
 }
 
 impl StockCut {
@@ -1107,7 +1182,18 @@ impl StockCut {
             base: parts,
             copies: 1,
             copies_text: None,
+            saws: Vec::new(),
+            saw: None,
         }
+    }
+
+    /// Lays the cuts out for `saw`'s kerf (`None`: the project's typical blade), at once.
+    pub fn cut_with(&mut self, saw: Option<Saw>) {
+        self.rules.kerf_mm = saw
+            .as_ref()
+            .map_or(Rules::for_system(self.rules.system).kerf_mm, |s| s.kerf_mm);
+        self.saw = saw;
+        self.replan();
     }
 
     /// Makes the plan for `copies` of the design (at least 1), and lays the cuts out again.
@@ -1155,6 +1241,7 @@ impl StockCut {
             &self.choices,
             &self.ordered,
             self.copies,
+            self.saw.as_ref(),
         )
     }
 
@@ -1447,6 +1534,7 @@ pub fn show(
                             action = Some(a);
                         }
                         copies_row(ui, cut, p);
+                        saw_row(ui, cut, p);
                     });
                     ui.add_space(10.0);
                     card(ui, p, |ui| cuts(ui, cut, p));
@@ -1670,6 +1758,49 @@ fn copies_row(ui: &mut Ui, cut: &mut StockCut, p: &Palette) {
             cut.copies_text = Some(cut.copies.to_string());
         }
     });
+}
+
+/// What the cuts are made with: a saw from My workshop, each with its typical kerf, or a typical
+/// blade (the rules' own); the cuts are laid out again at once. The Quest's "your tools", asked
+/// where a tool counts (doc 19 S10.6), and doc 08's kerf taken from the tool.
+fn saw_row(ui: &mut Ui, cut: &mut StockCut, p: &Palette) {
+    let typical = Rules::for_system(cut.rules.system).kerf_mm;
+    let rules = cut.rules;
+    let words = |s: Option<&Saw>| match s {
+        Some(s) => format!("{}, about {} a cut", s.label, rules.len(s.kerf_mm)),
+        None => format!("a typical blade, {} a cut", rules.len(typical)),
+    };
+    let options: Vec<(Option<Saw>, String)> = std::iter::once(None)
+        .chain(cut.saws.iter().cloned().map(Some))
+        .map(|s| {
+            let w = words(s.as_ref());
+            (s, w)
+        })
+        .collect();
+    let current = words(cut.saw.as_ref());
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Cut with").size(13.0).color(p.ink));
+        egui::ComboBox::from_id_salt("stock-saw")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for (s, w) in &options {
+                    if ui.selectable_label(*s == cut.saw, w).clicked() {
+                        picked = Some(s.clone());
+                    }
+                }
+            });
+        if cut.saws.is_empty() {
+            muted(
+                ui,
+                p,
+                "No saw in My workshop yet: the cuts allow a typical blade.",
+            );
+        }
+    });
+    if let Some(s) = picked {
+        cut.cut_with(s);
+    }
 }
 
 /// "Making one.", "Making 3, so every part is cut 3 times."
@@ -2246,6 +2377,50 @@ mod tests {
         }
         assert_eq!(copies_words(1), "Making one.");
         assert_eq!(copies_words(4), "Making 4, so every part is cut 4 times.");
+    }
+
+    /// The saw sets the kerf: four 227 mm pieces fit one 3 ft board with a hand saw's thin cut,
+    /// not with a typical 1/8 in blade; the plan says which saw it was laid out for.
+    #[test]
+    fn the_saw_cut_with_sets_the_kerf_and_the_layout_follows() {
+        assert_eq!(saw_kerf("table_saw"), Some(3.2));
+        assert_eq!(saw_kerf("hand_saw"), Some(1.3));
+        assert_eq!(saw_kerf("drill"), None, "not a saw");
+        let saws = saws_named([
+            ("hand_saw", "Grandad's panel saw"),
+            ("drill", "Cordless drill"),
+            ("circular_saw", ""),
+        ]);
+        let labels: Vec<&str> = saws.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Circular saw", "Grandad's panel saw"],
+            "widest first"
+        );
+        for kind in mk_inventory::taxonomy_data::TOOLS.iter().map(|t| t.id) {
+            if kind.ends_with("saw") {
+                assert!(saw_kerf(kind).is_some(), "{kind} has no kerf");
+            }
+        }
+
+        let rack = vec![board("w1", "Pine", TWO_BY_FOUR, 914.4, 2)];
+        let parts: Vec<Part> = (1..=4)
+            .map(|i| part(&format!("Slat {i}"), [38.1, 88.9, 227.0], "Pine"))
+            .collect();
+        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None, metric());
+        assert_eq!(
+            cut.plan.uses[0].pieces.len(),
+            2,
+            "a 3.2 mm kerf: two boards"
+        );
+        cut.cut_with(Some(saws[1].clone()));
+        assert_eq!(cut.rules.kerf_mm, 1.3);
+        assert_eq!(cut.plan.uses[0].pieces.len(), 1, "a hand saw's: one");
+        let kept = read_plan(&cut.keep());
+        assert_eq!(kept.saw.as_deref(), Some("Grandad's panel saw"));
+        cut.cut_with(None);
+        assert_eq!(cut.rules.kerf_mm, 3.2, "back to the typical blade");
+        assert_eq!(read_plan(&cut.keep()).saw, None);
     }
 
     #[test]
