@@ -1529,6 +1529,23 @@ impl MakerApp {
                         )
                         .show(ui, |ui| findings.show(ui, &p));
                 }
+                // The timeline (S2.1): the design's steps in order, along the canvas's foot.
+                let steps = self
+                    .design
+                    .as_ref()
+                    .map(design::Design::timeline)
+                    .unwrap_or_default();
+                if !steps.is_empty() {
+                    egui::Panel::bottom("timeline")
+                        .exact_size(shell::TIMELINE_H)
+                        .frame(
+                            Frame::new()
+                                .fill(p.bg2)
+                                .stroke(Stroke::new(1.0, p.line))
+                                .inner_margin(Margin::symmetric(12, 0)),
+                        )
+                        .show(ui, |ui| acts.extend(shell::timeline(ui, &mut kit, &steps)));
+                }
             }
         }
         let render_state = self.render_state.clone();

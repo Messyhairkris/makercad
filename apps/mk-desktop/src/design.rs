@@ -360,6 +360,40 @@ impl Design {
         self.edits = next_edit();
     }
 
+    /// The design's timeline (S2.1): each feature in order, in a maker's words, with its icon;
+    /// one past the timeline's marker is rolled back.
+    pub fn timeline(&self) -> Vec<TimelineStep> {
+        use solidcraft_doc::FeatureKind as K;
+        let marker = self.session.doc.marker;
+        self.session
+            .doc
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let (what, icon) = match &f.kind {
+                    K::Sketch { .. } => ("a drawing", "sketch.new"),
+                    K::Extrude { .. } => ("pulled up or cut", "make.extrude"),
+                    K::Hole { .. } => ("a hole", "make.hole"),
+                    K::Fillet { .. } => ("rounded over", "make.round"),
+                    K::Chamfer { .. } => ("bevelled", "make.bevel"),
+                    K::Revolve { .. } => ("turned", "make.revolve"),
+                    K::Combine { .. } => ("joined", "make.join"),
+                    K::Split { .. } => ("split", "make.split"),
+                    K::Pattern { .. } => ("repeated", "make.repeat"),
+                    K::Shell { .. } => ("hollowed", "make.hollow"),
+                    _ => ("a step", "make.box"),
+                };
+                TimelineStep {
+                    name: f.name.clone(),
+                    what,
+                    icon,
+                    off: f.suppressed || marker.is_some_and(|m| i >= m),
+                }
+            })
+            .collect()
+    }
+
     /// The box round everything drawn (mm: least corner, greatest corner), when anything is.
     pub fn extent(&self) -> Option<([f64; 3], [f64; 3])> {
         design_box(&self.session).map(|(lo, hi)| ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]))
@@ -1654,6 +1688,16 @@ pub struct Top {
     pub base: f64,
 }
 
+/// One step of the design's timeline: its name, what it is in a maker's words, its icon, and
+/// whether it is left out (suppressed, or past the marker).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineStep {
+    pub name: String,
+    pub what: &'static str,
+    pub icon: &'static str,
+    pub off: bool,
+}
+
 /// A side of a part to draw on (Fusion's sketch on a face). The part's box gives the face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -2367,6 +2411,24 @@ mod tests {
         d.draw_circle((300.0, 0.0), 40.0).expect("draws again");
         assert!(d.sizes().iter().any(|s| s.name == "diameter2"));
         assert!(d.session.doc.features.iter().any(|f| f.name == "Circle 2"));
+    }
+
+    /// The timeline is the design's steps in order, each in a maker's words with its icon.
+    #[test]
+    fn the_timeline_is_the_steps_in_order() {
+        assert!(blank().timeline().is_empty());
+        let mut d = board();
+        d.drill((0.0, 0.0, 18.0), 5.0, None).expect("drills");
+        let steps = d.timeline();
+        assert!(steps.len() >= 3, "{steps:?}");
+        assert_eq!(
+            (steps[0].name.as_str(), steps[0].icon),
+            ("Outline", "sketch.new")
+        );
+        assert_eq!(steps[1].icon, "make.extrude", "{steps:?}");
+        let last = steps.last().expect("steps");
+        assert_eq!(last.name, "Hole", "{steps:?}");
+        assert!(steps.iter().all(|s| !s.off));
     }
 
     /// A board 300 x 200 x 18 mm, made the journey's way.

@@ -33,6 +33,8 @@ pub const STRIP_H: f32 = 76.0;
 pub const STRIP_FOLDED_H: f32 = 30.0;
 /// The ribbon's height: a row of tools over their groups' names.
 pub const RIBBON_H: f32 = 56.0;
+/// The timeline's height: one row of steps.
+pub const TIMELINE_H: f32 = 34.0;
 
 /// The Design tab's ribbon (S2.1): the tools that exist, in the groups Fusion gives them, each
 /// group named in a maker's word.
@@ -479,6 +481,58 @@ pub fn ribbon(
                 );
             });
         }
+    });
+    act
+}
+
+/// The timeline along the canvas's foot (S2.1): the design's steps in order, each its icon, with
+/// its name and what it is on hover; a step left out is dimmed. A click opens "Change a size",
+/// where every answer stays editable (S10.4).
+pub fn timeline(
+    ui: &mut Ui,
+    kit: &mut Kit<'_>,
+    steps: &[crate::design::TimelineStep],
+) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal_centered(|ui| {
+        ui.label(RichText::new("TIMELINE").size(11.0).color(kit.p.muted));
+        ui.add_space(6.0);
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, true])
+            .stick_to_right(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, step) in steps.iter().enumerate() {
+                        if i > 0 {
+                            // The steps joined in order, a hairline between each.
+                            let (gap, _) = ui.allocate_exact_size(vec2(8.0, 26.0), Sense::hover());
+                            ui.painter().line_segment(
+                                [gap.left_center(), gap.right_center()],
+                                Stroke::new(theme::line::HAIR, kit.p.line),
+                            );
+                        }
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(theme::radius::SMALL),
+                                kit.p.chip,
+                            );
+                        }
+                        let icon = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+                        kit.paint(ui, step.icon, icon, &step.name, step.off);
+                        let off = if step.off { " (left out)" } else { "" };
+                        let tip = format!(
+                            "{}: {}{off}. Click to change its sizes.",
+                            step.name, step.what
+                        );
+                        if response.on_hover_text(tip).clicked() {
+                            act = Some(Act::OpenTool(Tool::Sizes));
+                        }
+                    }
+                });
+            });
     });
     act
 }
