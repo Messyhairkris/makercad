@@ -922,13 +922,14 @@ impl Plan {
 
 // ---- keeping the plan in the project ----
 
-/// The kept plan as the project file has it: each part and what it is cut from, and what is on
-/// order.
+/// The kept plan as the project file has it: how many are made, each part and what it is cut
+/// from, and what is on order.
 pub fn plan_json(
     plan: &Plan,
     sources: &[Source],
     choices: &BTreeMap<String, Choice>,
     ordered: &BTreeSet<String>,
+    copies: u32,
 ) -> Vec<u8> {
     let parts: Vec<Value> = plan
         .parts
@@ -948,17 +949,29 @@ pub fn plan_json(
             })
         })
         .collect();
-    serde_json::to_vec_pretty(&json!({ "version": 1, "parts": parts, "ordered": ordered }))
-        .unwrap_or_default()
+    let kept = json!({ "version": 1, "copies": copies, "parts": parts, "ordered": ordered });
+    serde_json::to_vec_pretty(&kept).unwrap_or_default()
 }
 
-/// A kept plan, read back: what was chosen, the parts it was kept for (sorted), and what is on
-/// order.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A kept plan, read back: what was chosen, the parts it was kept for (sorted), what is on
+/// order, and how many are made (1 when the plan does not say).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
     pub choices: BTreeMap<String, Choice>,
     pub names: Vec<String>,
     pub ordered: BTreeSet<String>,
+    pub copies: u32,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            choices: BTreeMap::new(),
+            names: Vec::new(),
+            ordered: BTreeSet::new(),
+            copies: 1,
+        }
+    }
 }
 
 /// Reads a kept plan (nothing, from bytes that are not one).
@@ -988,11 +1001,53 @@ pub fn read_plan(bytes: &[u8]) -> Kept {
         choices.insert(name.to_string(), choice);
     }
     names.sort();
+    let copies = value["copies"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=MAX_COPIES).contains(n))
+        .unwrap_or(1);
     Kept {
         choices,
         names,
         ordered,
+        copies,
     }
+}
+
+/// The most of one design a plan is made for.
+pub const MAX_COPIES: u32 = 100;
+
+/// `parts` `copies` times: the first as they are, each copy after it named for its number
+/// ("Post 1 (2)"), with the choice made for the part unless the copy has one of its own.
+pub fn repeated(
+    parts: &[Part],
+    copies: u32,
+    choices: &BTreeMap<String, Choice>,
+) -> (Vec<Part>, BTreeMap<String, Choice>) {
+    let mut all = parts.to_vec();
+    let mut chosen = choices.clone();
+    for k in 2..=copies.max(1) {
+        for part in parts {
+            let name = format!("{} ({k})", part.name);
+            if let Some(choice) = choices.get(&part.name) {
+                chosen.entry(name.clone()).or_insert_with(|| choice.clone());
+            }
+            all.push(Part {
+                name,
+                ..part.clone()
+            });
+        }
+    }
+    (all, chosen)
+}
+
+/// How many to make, as typed: a whole number from 1 to [`MAX_COPIES`], else what to write.
+pub fn copies_from(text: &str) -> Result<u32, String> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=MAX_COPIES).contains(n))
+        .ok_or_else(|| format!("How many is a whole number from 1 to {MAX_COPIES}."))
 }
 
 // ---- the page ----
@@ -1018,6 +1073,12 @@ pub struct StockCut {
     pub budget_text: Option<String>,
     /// "Only what I have", while the budget is being changed.
     pub budget_only: bool,
+    /// The design's own parts, once each; the plan's are these `copies` times.
+    pub base: Vec<Part>,
+    /// How many of the design are made (doc 05's "how many", asked where it counts).
+    pub copies: u32,
+    /// How many as it is being typed, while it is being changed.
+    pub copies_text: Option<String>,
 }
 
 impl StockCut {
@@ -1030,7 +1091,7 @@ impl StockCut {
         kept: Option<Vec<String>>,
         rules: Rules,
     ) -> Self {
-        let plan = plan(parts, &sources, &choices, &rules);
+        let plan = plan(parts.clone(), &sources, &choices, &rules);
         Self {
             stamp,
             design: 0,
@@ -1043,7 +1104,22 @@ impl StockCut {
             ordered: BTreeSet::new(),
             budget_text: None,
             budget_only: false,
+            base: parts,
+            copies: 1,
+            copies_text: None,
         }
+    }
+
+    /// Makes the plan for `copies` of the design (at least 1), and lays the cuts out again.
+    pub fn set_copies(&mut self, copies: u32) {
+        self.copies = copies.clamp(1, MAX_COPIES);
+        self.replan();
+    }
+
+    /// Lays the cuts out again for the parts as many times as are made.
+    fn replan(&mut self) {
+        let (parts, choices) = repeated(&self.base, self.copies, &self.choices);
+        self.plan = plan(parts, &self.sources, &choices, &self.rules);
     }
 
     /// The currency a budget typed without one is in: the first price on the rack's, else US
@@ -1062,8 +1138,7 @@ impl StockCut {
         } else {
             self.choices.insert(part.to_string(), choice);
         }
-        let parts = std::mem::take(&mut self.plan.parts);
-        self.plan = plan(parts, &self.sources, &self.choices, &self.rules);
+        self.replan();
     }
 
     /// Whether the plan kept is for the parts the design has now.
@@ -1074,7 +1149,13 @@ impl StockCut {
     /// The bytes to keep in the project, and marks it kept.
     pub fn keep(&mut self) -> Vec<u8> {
         self.kept = Some(self.plan.names());
-        plan_json(&self.plan, &self.sources, &self.choices, &self.ordered)
+        plan_json(
+            &self.plan,
+            &self.sources,
+            &self.choices,
+            &self.ordered,
+            self.copies,
+        )
     }
 
     /// Marks a thing to buy as on order, or not any more.
@@ -1365,6 +1446,7 @@ pub fn show(
                         if let Some(a) = budget_row(ui, cut, budget, p) {
                             action = Some(a);
                         }
+                        copies_row(ui, cut, p);
                     });
                     ui.add_space(10.0);
                     card(ui, p, |ui| cuts(ui, cut, p));
@@ -1542,6 +1624,61 @@ fn budget_row(
         }
     });
     action
+}
+
+/// How many of the design are made, and the way to change it: every part is cut that many times,
+/// and the meter, the cuts and the shopping list follow at once (doc 05's "how many", asked where
+/// it counts: doc 19 S10.6).
+fn copies_row(ui: &mut Ui, cut: &mut StockCut, p: &Palette) {
+    if let Some(text) = cut.copies_text.as_mut() {
+        let mut done = None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("How many to make").size(13.0).color(p.ink));
+            let typed = ui.add(egui::TextEdit::singleline(text).desired_width(60.0));
+            let enter = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.add(plain_button(p, "Keep")).clicked() || enter {
+                done = Some(true);
+            }
+            if ui.add(plain_button(p, "Cancel")).clicked() {
+                done = Some(false);
+            }
+        });
+        match done {
+            Some(true) => match copies_from(text_or(&cut.copies_text)) {
+                Ok(n) => {
+                    cut.copies_text = None;
+                    cut.hint = None;
+                    cut.set_copies(n);
+                }
+                Err(e) => cut.hint = Some(e),
+            },
+            Some(false) => {
+                cut.copies_text = None;
+                cut.hint = None;
+            }
+            None => {}
+        }
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(copies_words(cut.copies))
+                .size(13.0)
+                .color(p.ink),
+        );
+        if ui.add(plain_button(p, "How many?")).clicked() {
+            cut.copies_text = Some(cut.copies.to_string());
+        }
+    });
+}
+
+/// "Making one.", "Making 3, so every part is cut 3 times."
+pub fn copies_words(copies: u32) -> String {
+    if copies <= 1 {
+        "Making one.".to_string()
+    } else {
+        format!("Making {copies}, so every part is cut {copies} times.")
+    }
 }
 
 fn text_or(text: &Option<String>) -> &str {
@@ -2066,6 +2203,49 @@ mod tests {
             "{}",
             plan.buy[0].what
         );
+    }
+
+    /// How many: every part that many times, the copies named for their number and cut from what
+    /// the part was chosen to be cut from; the meter and the shopping list follow, and the kept
+    /// plan says how many.
+    #[test]
+    fn making_more_than_one_cuts_every_part_that_many_times() {
+        let rack = vec![board("w1", "Pine", TWO_BY_FOUR, 914.4, 3)];
+        let parts = vec![
+            part("Leg", [38.1, 88.9, 800.0], "Pine"),
+            part("Rail", [38.1, 88.9, 400.0], "Pine"),
+        ];
+        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None, metric());
+        assert_eq!(cut.copies, 1);
+        assert_eq!(cut.plan.parts.len(), 2);
+        cut.choose("Rail", Choice::Buy);
+        cut.set_copies(3);
+        let names: Vec<&str> = cut.plan.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Leg", "Rail", "Leg (2)", "Rail (2)", "Leg (3)", "Rail (3)"]
+        );
+        // Every rail is bought, as the rail was chosen to be; the three legs take the boards.
+        assert_eq!(cut.plan.from, [Some(0), None, Some(0), None, Some(0), None]);
+        assert_eq!(cut.plan.uses[0].pieces.len(), 3);
+        // The kept plan says how many, and is read back so.
+        let kept = read_plan(&cut.keep());
+        assert_eq!(kept.copies, 3);
+        assert!(cut.is_kept());
+        cut.set_copies(1);
+        assert!(!cut.is_kept(), "another number of parts is another plan");
+        assert_eq!(
+            read_plan(b"{}").copies,
+            1,
+            "a plan that does not say is for one"
+        );
+        // Typed: a whole number from 1 to 100.
+        assert_eq!(copies_from(" 4 "), Ok(4));
+        for bad in ["0", "two", "2.5", "101", ""] {
+            assert!(copies_from(bad).is_err(), "{bad}");
+        }
+        assert_eq!(copies_words(1), "Making one.");
+        assert_eq!(copies_words(4), "Making 4, so every part is cut 4 times.");
     }
 
     #[test]

@@ -115,6 +115,8 @@ pub struct Launch {
     /// With `journey` 2: make the outline this many mm high (`--high MM`), not a board's
     /// thickness, so its sides are worth drawing on.
     pub high: Option<f64>,
+    /// With `frame`: make this many of it (`--copies N`).
+    pub copies: Option<u32>,
 }
 
 /// What `--spin` measured: the time of each frame (egui's input time), once the view has settled.
@@ -383,6 +385,15 @@ impl MakerApp {
                                 currency: "USD".into(),
                                 spend_only_if_needed: false,
                             });
+                            // `--copies N`: a plan for that many frames, as "How many?" makes.
+                            if let Some(n) = app.launch.copies {
+                                let plan = serde_json::json!({ "version": 1, "copies": n });
+                                put_entry(
+                                    &mut project,
+                                    stock_cut::PLAN_ENTRY,
+                                    plan.to_string().into_bytes(),
+                                );
+                            }
                             project
                         });
                     app.screen = Screen::Design;
@@ -522,20 +533,23 @@ impl MakerApp {
                     .collect()
             })
             .unwrap_or_default();
-        let (choices, kept, ordered) = match self.cut.take() {
-            Some(before) => (before.choices, before.kept, before.ordered),
+        let (choices, kept, ordered, copies) = match self.cut.take() {
+            Some(before) => (before.choices, before.kept, before.ordered, before.copies),
             None => match entry(stock_cut::PLAN_ENTRY) {
                 Some(bytes) => {
                     let kept = stock_cut::read_plan(&bytes);
-                    (kept.choices, Some(kept.names), kept.ordered)
+                    (kept.choices, Some(kept.names), kept.ordered, kept.copies)
                 }
-                None => Default::default(),
+                None => (Default::default(), None, Default::default(), 1),
             },
         };
         let sources = stock_cut::sources(&workshop, &own);
         let mut cut = stock_cut::StockCut::new(stamp, parts, sources, choices, kept, rules);
         cut.design = id;
         cut.ordered = ordered;
+        if copies > 1 {
+            cut.set_copies(copies);
+        }
         self.cut = Some(cut);
     }
 
@@ -673,8 +687,13 @@ impl MakerApp {
         // A cut plan kept before the project existed goes into it now.
         if let (Some(cut), Some(project)) = (self.cut.as_ref(), self.project.as_mut()) {
             if cut.is_kept() {
-                let kept =
-                    stock_cut::plan_json(&cut.plan, &cut.sources, &cut.choices, &cut.ordered);
+                let kept = stock_cut::plan_json(
+                    &cut.plan,
+                    &cut.sources,
+                    &cut.choices,
+                    &cut.ordered,
+                    cut.copies,
+                );
                 put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }
         }

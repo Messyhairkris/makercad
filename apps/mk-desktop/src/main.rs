@@ -5,7 +5,7 @@
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
 //!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round [--on top|front|right|back|left]] [--fit]]
-//!          [--frame] [--inches]
+//!          [--frame [--copies N]] [--inches]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -67,6 +67,7 @@ struct Args {
     tool: Option<mk_desktop::tools::Tool>,
     on: Option<mk_desktop::design::Side>,
     high: Option<f64>,
+    copies: Option<u32>,
     search: Option<String>,
     msaa: Option<u32>,
     windowed: bool,
@@ -102,6 +103,7 @@ fn parse_args() -> Result<Args, String> {
         tool: None,
         on: None,
         high: None,
+        copies: None,
         search: None,
         msaa: None,
         windowed: false,
@@ -202,6 +204,10 @@ fn parse_args() -> Result<Args, String> {
                     return Err(format!("--high {v} is out of range (1 to 1000 mm)"));
                 }
                 a.high = Some(mm);
+            }
+            "--copies" => {
+                let v = value()?;
+                a.copies = Some(mk_desktop::stock_cut::copies_from(&v)?);
             }
             "--search" => a.search = Some(value()?),
             "--msaa" => {
@@ -322,6 +328,7 @@ fn main() {
         tool: args.tool,
         on: args.on,
         high: args.high,
+        copies: args.copies,
     };
     let result = eframe::run_native(
         "MakerCAD",
