@@ -28,6 +28,8 @@ const MAT_MM: f64 = 2.0;
 const LEG_MM: f64 = 60.0;
 /// The gap between the bench (or the design) and Sancho (mm).
 const GAP_MM: f64 = 250.0;
+/// The floor's graph paper reaches this far past the design and Sancho (mm).
+const FLOOR_ROOM_MM: f64 = 500.0;
 
 // The `material` role (doc 19 S3.3): muted timber for the bench. The mat is graph paper, the
 // cheapest way to say "this is a drawing" (S3.12): pale paper with faint blue-grey lines every
@@ -48,8 +50,12 @@ pub struct Stage {
     pub floor_z: f64,
     /// Where Sancho's feet are (the middle of them).
     pub sancho: Vec3,
-    /// Whether SolidCraft's ground grid is shown (on the floor stage; the bench has its mat).
+    /// Whether SolidCraft's ground grid is shown. Never now: the bench has its mat, and the floor
+    /// stage its own graph paper (S3.12).
     pub grid: bool,
+    /// The floor stage's graph paper (its box: least and greatest corner), round the design and
+    /// Sancho; none on the bench stage.
+    pub floor: Option<(Vec3, Vec3)>,
 }
 
 /// The stage for a design whose box is `design` (min, max), or for an empty design, with Sancho
@@ -78,6 +84,7 @@ pub fn plan(design: Option<(Vec3, Vec3)>, sancho_half_width: f64) -> Stage {
             floor_z,
             sancho,
             grid: false,
+            floor: None,
         }
     } else {
         let gap = 300.0 + 0.1 * largest;
@@ -85,11 +92,30 @@ pub fn plan(design: Option<(Vec3, Vec3)>, sancho_half_width: f64) -> Stage {
             Some(_) => Vec3::new(max.x + gap + sancho_half_width, middle_y, ground),
             None => Vec3::new(300.0 + sancho_half_width, 0.0, 0.0),
         };
+        // Graph paper on the floor, round the design (or the origin) and Sancho, with room.
+        let (lo, hi) = match design {
+            Some(_) => (min, max),
+            None => (Vec3::new(-300.0, -300.0, 0.0), Vec3::new(300.0, 300.0, 0.0)),
+        };
+        let reach = sancho_half_width + 300.0;
+        let paper = (
+            Vec3::new(
+                lo.x - FLOOR_ROOM_MM,
+                lo.y.min(sancho.y - reach) - FLOOR_ROOM_MM,
+                ground - MAT_MM,
+            ),
+            Vec3::new(
+                sancho.x + reach + FLOOR_ROOM_MM,
+                hi.y.max(sancho.y + reach) + FLOOR_ROOM_MM,
+                ground,
+            ),
+        );
         Stage {
             bench: None,
             floor_z: ground,
             sancho,
-            grid: true,
+            grid: false,
+            floor: Some(paper),
         }
     }
 }
@@ -99,7 +125,15 @@ impl Stage {
     /// the floor stage: SolidCraft's grid is the floor there).
     pub fn meshes(&self, sancho_half_width: f64) -> Vec<SceneMesh> {
         let Some((top_min, top_max)) = self.bench else {
-            return Vec::new();
+            // The floor stage: a sheet of graph paper the design and Sancho stand on.
+            return self
+                .floor
+                .map(|(lo, hi)| {
+                    let mut paper = Mesh::default();
+                    add_block(&mut paper, lo, hi);
+                    vec![solid(paper, MAT_PAPER)]
+                })
+                .unwrap_or_default();
         };
         let mat_bottom = top_max.z - MAT_MM;
         let mut wood = Mesh::default();
@@ -155,21 +189,33 @@ impl Stage {
     /// 50 mm; in inches a line every quarter inch, where a drag snaps (`tools::grid_mm`), and a
     /// bolder one every inch.
     pub fn lines(&self, system: System) -> Vec<SceneLine> {
-        let (step, every) = match system {
-            System::Metric => (10.0, 5_i64),
-            System::Imperial => (6.35, 4_i64),
+        // The mat is ruled finely; the floor's paper is the same graph paper at a room's scale:
+        // every 100 mm and bolder every 500 mm, or every 3 in and bolder every foot.
+        let ((step, every), (x0, x1, y0, y1), z) = match (self.bench, self.floor) {
+            (Some((top_min, top_max)), _) => (
+                match system {
+                    System::Metric => (10.0, 5_i64),
+                    System::Imperial => (6.35, 4_i64),
+                },
+                (
+                    top_min.x + 40.0,
+                    top_max.x - 40.0,
+                    top_min.y + 40.0,
+                    top_max.y - 40.0,
+                ),
+                top_max.z + 0.2,
+            ),
+            (None, Some((lo, hi))) => (
+                match system {
+                    System::Metric => (100.0, 5_i64),
+                    System::Imperial => (76.2, 4_i64),
+                },
+                (lo.x, hi.x, lo.y, hi.y),
+                hi.z + 1.0,
+            ),
+            (None, None) => return Vec::new(),
         };
         let major_step = step * every as f64;
-        let Some((top_min, top_max)) = self.bench else {
-            return Vec::new();
-        };
-        let (x0, x1, y0, y1) = (
-            top_min.x + 40.0,
-            top_max.x - 40.0,
-            top_min.y + 40.0,
-            top_max.y - 40.0,
-        );
-        let z = top_max.z + 0.2;
         let mut lines = Vec::new();
         let line = |a: Vec3, b: Vec3, major: bool| SceneLine {
             points: vec![a, b],
@@ -303,8 +349,35 @@ mod tests {
         assert_eq!(s.bench, None);
         assert_eq!((s.floor_z, s.sancho.z), (0.0, 0.0));
         assert!(s.sancho.x - HALF > 812.0);
-        assert!(s.grid);
-        assert!(s.meshes(HALF).is_empty());
+        // It stands on graph paper (S3.12), not on SolidCraft's grid: one sheet under the
+        // dresser and Sancho, its top the floor, ruled every 100 mm and bolder every 500 mm.
+        assert!(!s.grid);
+        let (lo, hi) = s.floor.expect("graph paper on the floor");
+        assert_eq!(hi.z, 0.0);
+        assert!(lo.x < 0.0 && hi.x > s.sancho.x + HALF && lo.y < 0.0 && hi.y > 450.0);
+        assert_eq!(s.meshes(HALF).len(), 1);
+        let lines = s.lines(System::Metric);
+        let across: Vec<f64> = lines
+            .iter()
+            .filter(|l| l.points[0].x == l.points[1].x)
+            .map(|l| l.points[0].x)
+            .collect();
+        assert!(across
+            .windows(2)
+            .all(|w| (w[1] - w[0] - 100.0).abs() < 1e-6));
+        assert!(lines
+            .iter()
+            .any(|l| l.width > 1.0 && l.points[0].x.rem_euclid(500.0) < 1e-6));
+        // In inches, every 3 in, bolder every foot.
+        let inch = s.lines(System::Imperial);
+        let xs: Vec<f64> = inch
+            .iter()
+            .filter(|l| l.points[0].x == l.points[1].x)
+            .map(|l| l.points[0].x)
+            .collect();
+        assert!((xs[1] - xs[0] - 76.2).abs() < 1e-6);
+        // An empty design stands on the paper too, round the origin.
+        assert!(plan(None, HALF).floor.is_some());
         // The limit: 500 mm is still bench work, 501 is not.
         let at = |side: f64| {
             plan(

@@ -569,7 +569,8 @@ Not built yet, in the order the journey needs them:
    for, where it goes, parts shown or hidden, drawings, sizes). Left: an edge's and a point's
    marking menus, rolling the timeline back.
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
-   (S8.1); graph paper on the floor stage (SolidCraft draws that grid today). *Drawn dimensions
+   (S8.1); graph paper on the floor stage (*built 2026-12-02*: 100 mm squares, bolder every
+   500 mm, or 3 in and a foot; SolidCraft's grid is gone). *Drawn dimensions
    are built for the tools' previews (2026-12-02)*: extension lines, arrowheads and a mono number
    on the line (`drafting.rs`), and leaders for a hole's and a round-over's size; and the
    finished part's overall sizes, from the view bar's Sizes button. *Hatching is built for the flat drawings (2026-12-02)*: the material
