@@ -553,6 +553,7 @@ Not built yet, in the order the journey needs them:
    the rail's dash, and the cost said once. Undo already covers the modelling and material
    answers; the "what it is for" answer and a skip are not undo steps yet.
 4. The browser tree, the timeline, ribbon groups under the tabs, the marking menu and the
-   Fusion shortcuts (S2.1, S6.3, S6.4).
+   Fusion shortcuts (S2.1, S6.3, S6.4). *The shortcuts for the tools that exist are built
+   (2026-12-02)*: R, C, L, D, E, H, F, F6 and S.
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
    (S8.1); graph paper on the floor stage (SolidCraft draws that grid today).

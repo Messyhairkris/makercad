@@ -189,6 +189,16 @@ const fn key(mut c: Command, key: &'static str) -> Command {
     c
 }
 
+/// The key a one-key shortcut ("R", "F6") is pressed with, as egui names it; None for a chord
+/// ("Ctrl+Z") or no shortcut. These are Fusion's own (doc 19 S6.4): R rectangle, C circle, L
+/// line, D dimension, E extrude, H hole, F fillet, F6 fit.
+pub fn one_key(key: &str) -> Option<egui::Key> {
+    if key.is_empty() || key.contains('+') {
+        return None;
+    }
+    egui::Key::from_name(key)
+}
+
 const fn later(
     icon: &'static str,
     name: &'static str,
@@ -222,14 +232,17 @@ const STOCK_P3: &str = "Stock & Cut lays out cuts now; this part of it comes in 
 pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
     let mut v = vec![
         // The view.
-        on_design(cmd(
-            "view.fit",
-            "Fit the view",
-            "Zoom to fit",
-            "frame zoom all whole fill window see part",
-            "View",
-            Act::FitView,
-        )),
+        key(
+            on_design(cmd(
+                "view.fit",
+                "Fit the view",
+                "Zoom to fit",
+                "frame zoom all whole fill window see part",
+                "View",
+                Act::FitView,
+            )),
+            "F6",
+        ),
         on_design(cmd(
             "view.zoom",
             "Show everything",
@@ -372,31 +385,40 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "P1",
             TOOLS_NEXT,
         ),
-        on_design(cmd(
-            "sketch.rect",
-            "Rectangle",
-            "Draw the outline",
-            "box square rect oblong outline draw shape profile",
-            "Sketch",
-            Act::OpenTool(crate::tools::Tool::Outline),
-        )),
-        on_design(cmd(
-            "sketch.circle",
-            "Circle",
-            "Draw a circle",
-            "round disc ring coaster knob lid wheel",
-            "Sketch",
-            Act::OpenTool(crate::tools::Tool::Circle),
-        )),
-        on_design(cmd(
-            "sketch.line",
-            "Shape from points",
-            "Line, polygon",
-            "straight edge line lines corners points polygon triangle shape freeform l-shape \
-             bracket gusset",
-            "Sketch",
-            Act::OpenTool(crate::tools::Tool::Shape),
-        )),
+        key(
+            on_design(cmd(
+                "sketch.rect",
+                "Rectangle",
+                "Draw the outline",
+                "box square rect oblong outline draw shape profile",
+                "Sketch",
+                Act::OpenTool(crate::tools::Tool::Outline),
+            )),
+            "R",
+        ),
+        key(
+            on_design(cmd(
+                "sketch.circle",
+                "Circle",
+                "Draw a circle",
+                "round disc ring coaster knob lid wheel",
+                "Sketch",
+                Act::OpenTool(crate::tools::Tool::Circle),
+            )),
+            "C",
+        ),
+        key(
+            on_design(cmd(
+                "sketch.line",
+                "Shape from points",
+                "Line, polygon",
+                "straight edge line lines corners points polygon triangle shape freeform l-shape \
+                 bracket gusset",
+                "Sketch",
+                Act::OpenTool(crate::tools::Tool::Shape),
+            )),
+            "L",
+        ),
         later(
             "sketch.dimension",
             "Size",
@@ -406,39 +428,51 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "P1",
             TOOLS_NEXT,
         ),
-        on_design(cmd(
-            "sketch.dimension",
-            "Change a size",
-            "Parameters",
-            "size sizes change edit resize dimension parameter width depth height bigger smaller \
-             longer shorter wider",
-            "Design",
-            Act::OpenTool(crate::tools::Tool::Sizes),
-        )),
-        on_design(cmd(
-            "make.extrude",
-            "Pull up",
-            "Extrude",
-            "push pull raise thicker thinner taller shorter height thickness make it solid",
-            "Make",
-            Act::OpenTool(crate::tools::Tool::Solid),
-        )),
-        on_design(cmd(
-            "make.hole",
-            "Drill a hole",
-            "Hole",
-            "drill bore screw bolt pilot countersink counterbore",
-            "Make",
-            Act::OpenTool(crate::tools::Tool::Hole),
-        )),
-        on_design(cmd(
-            "make.round",
-            "Round over",
-            "Fillet",
-            "round corners edges soften radius smooth",
-            "Make",
-            Act::OpenTool(crate::tools::Tool::Round),
-        )),
+        key(
+            on_design(cmd(
+                "sketch.dimension",
+                "Change a size",
+                "Parameters",
+                "size sizes change edit resize dimension parameter width depth height bigger smaller \
+                 longer shorter wider",
+                "Design",
+                Act::OpenTool(crate::tools::Tool::Sizes),
+            )),
+            "D",
+        ),
+        key(
+            on_design(cmd(
+                "make.extrude",
+                "Pull up",
+                "Extrude",
+                "push pull raise thicker thinner taller shorter height thickness make it solid",
+                "Make",
+                Act::OpenTool(crate::tools::Tool::Solid),
+            )),
+            "E",
+        ),
+        key(
+            on_design(cmd(
+                "make.hole",
+                "Drill a hole",
+                "Hole",
+                "drill bore screw bolt pilot countersink counterbore",
+                "Make",
+                Act::OpenTool(crate::tools::Tool::Hole),
+            )),
+            "H",
+        ),
+        key(
+            on_design(cmd(
+                "make.round",
+                "Round over",
+                "Fillet",
+                "round corners edges soften radius smooth",
+                "Make",
+                Act::OpenTool(crate::tools::Tool::Round),
+            )),
+            "F",
+        ),
         later(
             "make.bevel",
             "Bevel",
@@ -923,6 +957,27 @@ mod tests {
         assert!(one_typo("drill", "dril"));
         assert!(one_typo("bevel", "bevil"));
         assert!(!one_typo("bevel", "level2"));
+    }
+
+    /// Fusion's own one-key shortcuts (doc 19 S6.4): each key belongs to one command, works on the
+    /// open design, and names a key egui knows.
+    #[test]
+    fn the_one_key_shortcuts_are_fusions_and_each_is_one_command() {
+        let all = all(&[]);
+        let single: Vec<&Command> = all.iter().filter(|c| one_key(c.key).is_some()).collect();
+        let keys: Vec<&str> = single.iter().map(|c| c.key).collect();
+        for k in ["R", "C", "L", "E", "H", "F", "D", "F6"] {
+            assert!(keys.contains(&k), "{k} is not a shortcut");
+        }
+        let mut seen = keys.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), keys.len(), "a key used twice: {keys:?}");
+        assert!(single.iter().all(|c| c.needs_design && c.ready()));
+        let named = |k: &str| all.iter().find(|c| c.key == k).map(|c| c.name);
+        assert_eq!(named("E"), Some("Pull up"));
+        assert_eq!(named("F"), Some("Round over"));
+        assert_eq!(one_key("Ctrl+Z"), None, "a chord is not a one-key shortcut");
     }
 
     #[test]

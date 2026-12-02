@@ -894,7 +894,7 @@ impl Plan {
         let loose = self.from.iter().filter(|f| f.is_none()).count();
         if loose > 0 {
             out.push(format!(
-                "{loose} part{} to buy for",
+                "no stock for {loose} part{}",
                 if loose == 1 { "" } else { "s" }
             ));
         }
@@ -2035,6 +2035,7 @@ mod tests {
         let rack = vec![board("w3", "Oak", TWO_BY_FOUR, 914.4, 2)];
         let plan = plan(vec![walnut], &rack, &BTreeMap::new(), &metric());
         assert_eq!(plan.from, [None]);
+        assert_eq!(plan.meter(&rack), ["no stock for 1 part"]);
         assert_eq!(plan.buy.len(), 1);
         assert!(
             plan.buy[0].what.starts_with("walnut for a part 38.1"),

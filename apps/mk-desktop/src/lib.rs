@@ -1706,6 +1706,30 @@ impl MakerApp {
     }
 }
 
+/// What Fusion's one-key shortcuts ask for in this frame's input (doc 19 S6.4), as the commands
+/// name them (R an outline, E pull up, F round over, F6 fit), and S for command search. Each key
+/// is taken out of the input with its letter, so it is not also typed into the box it opens.
+fn one_key_acts(i: &mut egui::InputState, commands: &[commands::Command]) -> Vec<Act> {
+    let swallow = |i: &mut egui::InputState, name: &str| {
+        i.events
+            .retain(|e| !matches!(e, egui::Event::Text(t) if t.eq_ignore_ascii_case(name)));
+    };
+    let mut acts = Vec::new();
+    if i.consume_key(Modifiers::NONE, Key::S) {
+        swallow(i, "s");
+        acts.push(Act::Search);
+    }
+    for c in commands {
+        if let Some(k) = commands::one_key(c.key) {
+            if i.consume_key(Modifiers::NONE, k) {
+                swallow(i, c.key);
+                acts.push(c.act);
+            }
+        }
+    }
+    acts
+}
+
 /// Puts `bytes` into the project as the entry `name`, in place of one already there.
 fn put_entry(project: &mut project_file::Project, name: &str, bytes: Vec<u8>) {
     match project.others.iter_mut().find(|(n, _)| n == name) {
@@ -1910,6 +1934,11 @@ impl eframe::App for MakerApp {
                     acts.push(Act::Redo);
                 } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
                     acts.push(Act::Undo);
+                }
+                // Fusion's one-key shortcuts (doc 19 S6.4), as the commands name them: R draws
+                // an outline, E pulls it up, F rounds over, F6 fits the view.
+                if self.design.is_some() {
+                    acts.extend(one_key_acts(i, &self.commands));
                 }
             }
         });
@@ -2176,8 +2205,8 @@ impl MakerApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{design, hole_click, outline_drag, tools, Spin};
-    use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, Rect, Sense};
+    use super::{commands, design, hole_click, one_key_acts, outline_drag, tools, Act, Spin};
+    use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Rect, Sense};
     use mk_units::system::System;
 
     /// What the design screen does with the view's response while a panel is open.
@@ -2216,6 +2245,54 @@ mod tests {
             pressed,
             modifiers: Modifiers::default(),
         }
+    }
+
+    /// R opens the outline, as in Fusion, and the "r" is not typed anywhere; a chord or another
+    /// key opens nothing.
+    #[test]
+    fn a_fusion_key_opens_its_tool_and_is_not_also_typed() {
+        let cmds = commands::all(&[]);
+        let ctx = egui::Context::default();
+        let key = |key: Key, modifiers: Modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let frame = |events: Vec<Event>| {
+            let mut got = Vec::new();
+            let mut left = 0;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    got = ui.ctx().input_mut(|i| one_key_acts(i, &cmds));
+                    left = ui.ctx().input(|i| {
+                        i.events
+                            .iter()
+                            .filter(|e| matches!(e, Event::Text(_)))
+                            .count()
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+            (got, left)
+        };
+        let (acts, left) = frame(vec![key(Key::R, Modifiers::NONE), Event::Text("r".into())]);
+        assert_eq!(acts, vec![Act::OpenTool(tools::Tool::Outline)]);
+        assert_eq!(left, 0, "the r is not typed");
+        let (acts, _) = frame(vec![key(Key::F6, Modifiers::NONE)]);
+        assert_eq!(acts, vec![Act::FitView]);
+        let (acts, _) = frame(vec![key(Key::S, Modifiers::NONE)]);
+        assert_eq!(acts, vec![Act::Search]);
+        let (acts, left) = frame(vec![key(Key::R, Modifiers::CTRL), Event::Text("x".into())]);
+        assert!(acts.is_empty(), "Ctrl+R is not R");
+        assert_eq!(left, 1, "other typing is left alone");
+        let (acts, _) = frame(vec![key(Key::Z, Modifiers::NONE)]);
+        assert!(acts.is_empty(), "Z has no shortcut");
     }
 
     /// The drag the way a hand makes it: the press, two moves, the release. The panel ends up
