@@ -503,9 +503,13 @@ fn rule_i2_window_ending_exactly_at_1440_is_valid() {
 #[test]
 fn rule_i2_bad_budget_is_refused() {
     let mut i = new_intent();
-    i.budget = Some(budget(0, "GBP", true));
+    i.budget = Some(budget(0, "GBP", false));
     assert_eq!(i.validate(), Err(ProjectError::BadBudget));
     i.budget = Some(budget(1, "GBP", true));
+    assert_eq!(i.validate(), Ok(()));
+    // Changed 2026-12-01: a cap of nothing that spends only if needed is the Quest's "only what
+    // I have", and is a budget; refusing it made such a project impossible to save.
+    i.budget = Some(budget(0, "GBP", true));
     assert_eq!(i.validate(), Ok(()));
 }
 

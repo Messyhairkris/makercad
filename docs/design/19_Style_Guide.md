@@ -543,12 +543,15 @@ Not built yet, in the order the journey needs them:
 1. **More of the modelling tools**: sketches on side faces, and a shape's corners as named
    sizes. (Shapes from points, holes that stop short, holes sized for a screw, picking single
    edges to round, and drawing on a part's top to add onto it or cut a pocket are done.) Each one is opened by a step or by command search, never only from a menu.
-   The mat is still drawn in 10 mm in an imperial project, where a drag snaps to the quarter
-   inch.
+   (The mat is ruled in the project's units now: every quarter inch and bolder every inch in an
+   inch project, where a drag snaps.)
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
    screen of nine questions; it should become the task panel and the strip, each question asked
    at its moment with a default that Enter accepts.
 3. Skipping a step recorded in the project log (S5.4, S10.11) and undo covering answers (S10.13).
+   *Skipping is built (2026-12-01)*: "Skip this step" on the strip, a line in `log/steps.jsonl`,
+   the rail's dash, and the cost said once. Undo already covers the modelling and material
+   answers; the "what it is for" answer and a skip are not undo steps yet.
 4. The browser tree, the timeline, ribbon groups under the tabs, the marking menu and the
    Fusion shortcuts (S2.1, S6.3, S6.4).
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip

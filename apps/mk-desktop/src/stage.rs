@@ -2,13 +2,14 @@
 //! amended it on 2026-11-21).
 //!
 //! A small part (its largest side up to [`BENCH_LIMIT_MM`]) sits on a **workbench** at standing
-//! height: the design's floor plane becomes the bench top, a cutting mat with a 10 mm grid lies
-//! under the part, and Sancho stands at true size on the room floor beside the bench, his feet a
+//! height: the design's floor plane becomes the bench top, a cutting mat ruled like graph paper
+//! (10 mm, or a quarter inch in an inch project) lies under the part, and Sancho stands at true size on the room floor beside the bench, his feet a
 //! bench height below the part. Anything bigger stands on the floor, and so does Sancho, beside
 //! it. The stage is scenery: added to the picture only, never to the design.
 
 use std::sync::Arc;
 
+use mk_units::system::System;
 use solidcore_record::Vec3;
 use solidcore_tess::Mesh;
 use solidcraft_viewport::vec::Bounds;
@@ -30,7 +31,8 @@ const GAP_MM: f64 = 250.0;
 
 // The `material` role (doc 19 S3.3): muted timber for the bench. The mat is graph paper, the
 // cheapest way to say "this is a drawing" (S3.12): pale paper with faint blue-grey lines every
-// 10 mm and bolder ones every 50 mm. The floor is the stage's own blue-green, a shade deeper.
+// 10 mm and bolder ones every 50 mm, or in an inch project every quarter inch and bolder every
+// inch, as an inch rule is marked. The floor is the stage's own blue-green, a shade deeper.
 const BENCH_WOOD: Rgb = Rgb(205, 178, 142);
 const LEG_WOOD: Rgb = Rgb(168, 140, 108);
 const MAT_PAPER: Rgb = Rgb(238, 242, 240);
@@ -149,8 +151,15 @@ impl Stage {
         ]
     }
 
-    /// The cutting mat's grid: a line every 10 mm, a bolder one every 50 mm, just above the mat.
-    pub fn lines(&self) -> Vec<SceneLine> {
+    /// The cutting mat's grid, just above the mat: a line every 10 mm and a bolder one every
+    /// 50 mm; in inches a line every quarter inch, where a drag snaps (`tools::grid_mm`), and a
+    /// bolder one every inch.
+    pub fn lines(&self, system: System) -> Vec<SceneLine> {
+        let (step, every) = match system {
+            System::Metric => (10.0, 5_i64),
+            System::Imperial => (6.35, 4_i64),
+        };
+        let major_step = step * every as f64;
         let Some((top_min, top_max)) = self.bench else {
             return Vec::new();
         };
@@ -169,17 +178,17 @@ impl Stage {
             width: if major { 1.5 } else { 1.0 },
             on_top: false,
         };
-        // From the mat's middle outward, that middle taken to a 50 mm line of the design's own
-        // origin: every line is a whole number of 10 mm from it, so an outline dragged on the
+        // From the mat's middle outward, that middle taken to a major line of the design's own
+        // origin: every line is a whole number of steps from it, so an outline dragged on the
         // mat snaps to lines you can see (`tools::grid_mm`).
         let (cx, cy) = (
-            ((x0 + x1) * 0.5 / 50.0).round() * 50.0,
-            ((y0 + y1) * 0.5 / 50.0).round() * 50.0,
+            ((x0 + x1) * 0.5 / major_step).round() * major_step,
+            ((y0 + y1) * 0.5 / major_step).round() * major_step,
         );
         let steps = |lo: f64, hi: f64, c: f64| {
-            let below = ((c - lo) / 10.0).floor() as i64;
-            let above = ((hi - c) / 10.0).floor() as i64;
-            (-below..=above).map(move |k| (c + 10.0 * k as f64, k % 5 == 0))
+            let below = ((c - lo) / step).floor() as i64;
+            let above = ((hi - c) / step).floor() as i64;
+            (-below..=above).map(move |k| (c + step * k as f64, k % every == 0))
         };
         for (x, major) in steps(x0, x1, cx) {
             lines.push(line(Vec3::new(x, y0, z), Vec3::new(x, y1, z), major));
@@ -325,7 +334,7 @@ mod tests {
         let b = s.bounds(HALF);
         assert!(b.min.x < s.sancho.x - HALF && b.max.x > s.sancho.x + HALF);
         // The mat's grid: lines every 10 mm, inside the top.
-        let lines = s.lines();
+        let lines = s.lines(System::Metric);
         assert!(lines.len() > 80, "{} lines", lines.len());
         let (top_min, top_max) = s.bench.expect("bench");
         assert!(lines
@@ -340,6 +349,27 @@ mod tests {
             assert!(on(across, 10.0), "a line at {across}");
             assert_eq!(l.width > 1.0, on(across, 50.0), "a line at {across}");
         }
+    }
+
+    /// In an inch project the mat is ruled every quarter inch, bolder every inch, on the design's
+    /// own inch grid: the lines a drag snaps to.
+    #[test]
+    fn an_inch_projects_mat_is_ruled_in_quarter_inches() {
+        let s = plan(Some(plate()), HALF);
+        let lines = s.lines(System::Imperial);
+        let on = |v: f64, step: f64| (v / step - (v / step).round()).abs() < 1e-9;
+        assert!(lines.len() > 120, "{} lines", lines.len());
+        for l in &lines {
+            let (a, b) = (l.points[0], l.points[1]);
+            let across = if (a.x - b.x).abs() < 1e-9 { a.x } else { a.y };
+            assert!(on(across, 6.35), "a line at {across}");
+            assert_eq!(l.width > 1.0, on(across, 25.4), "a line at {across}");
+        }
+        assert_eq!(
+            crate::tools::grid_mm(System::Imperial),
+            6.35,
+            "where a drag snaps"
+        );
     }
 
     #[test]

@@ -21,6 +21,9 @@
 //! - **Money** (doc 20 §20.9): what the stock used is worth, and what buying costs, from the last
 //!   price paid for the same line, scaled by length or area and said to be "about"; a thing to
 //!   buy can be marked on order, and bought (it then joins the workshop with its price).
+//! - **The budget** (doc 08 §8.2; doc 04 §4.5) is asked here, where the cost is: what is to buy
+//!   against the project's budget (what is already on the rack costs nothing more), "most of it"
+//!   past 80%, "over by" past it, said on the page only.
 //! - **Words** are in the project's measuring system (D34): `1 1/2" × 3 1/2"` in an inch project,
 //!   "38.1 × 88.9 mm" in a metric one.
 
@@ -36,6 +39,7 @@ use crate::materials;
 use crate::money::{self, Money};
 use crate::quest_screen::{accent_button, card, muted, plain_button};
 use crate::theme::{self, Palette};
+use mk_project::project::Budget;
 
 /// The saw and the keepers, in the project's measuring system (doc 08 §8.4, §8.6): a circular
 /// saw's kerf, until each cut knows its tool, and the shortest offcut worth putting back on the
@@ -999,6 +1003,10 @@ pub struct StockCut {
     pub rules: Rules,
     /// What is on order (each by its words on the shopping list).
     pub ordered: BTreeSet<String>,
+    /// The budget as it is being typed, while it is being changed.
+    pub budget_text: Option<String>,
+    /// "Only what I have", while the budget is being changed.
+    pub budget_only: bool,
 }
 
 impl StockCut {
@@ -1022,7 +1030,18 @@ impl StockCut {
             hint: None,
             rules,
             ordered: BTreeSet::new(),
+            budget_text: None,
+            budget_only: false,
         }
+    }
+
+    /// The currency a budget typed without one is in: the first price on the rack's, else US
+    /// dollars (the Quest's own default).
+    pub fn currency(&self) -> String {
+        self.sources
+            .iter()
+            .find_map(|s| s.price.as_ref())
+            .map_or_else(|| "USD".to_string(), |m| money::code(&m.currency))
     }
 
     /// Changes what a part is cut from, and lays the cuts out again.
@@ -1066,6 +1085,118 @@ pub enum CutAction {
     Order(String),
     /// "Bought" on a thing to buy (its place on the list): it joins the workshop.
     Bought(usize),
+    /// "Keep" on the budget: the new budget (None: no budget).
+    Budget(Option<Budget>),
+}
+
+/// A budget as typed: "$150" (a cap), "Only what I have" (nothing new; spend only if needed), or
+/// nothing (no budget). A number with no currency is in `currency`. An amount that is not one,
+/// or a cap of nothing, is refused with what to write instead.
+pub fn budget_from(text: &str, only: bool, currency: &str) -> Result<Option<Budget>, String> {
+    if only {
+        return Ok(Some(Budget {
+            cap_minor: 0,
+            currency: money::code(currency),
+            spend_only_if_needed: true,
+        }));
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let Some(m) = money::read(text) else {
+        return Err(format!(
+            "\u{201c}{text}\u{201d} is not an amount: write it like {}150.",
+            money::symbol(currency)
+        ));
+    };
+    let cap_minor = (m.amount * 100.0).round() as u64;
+    if cap_minor == 0 {
+        return Err("A budget of nothing: tick \u{201c}Only what I have\u{201d} instead.".into());
+    }
+    let currency = if m.currency.is_empty() {
+        money::code(currency)
+    } else {
+        money::code(&m.currency)
+    };
+    Ok(Some(Budget {
+        cap_minor,
+        currency,
+        spend_only_if_needed: false,
+    }))
+}
+
+/// A budget as it would be typed: "$150.00", or "" for "only what I have".
+pub fn budget_text(b: &Budget) -> String {
+    if b.spend_only_if_needed && b.cap_minor == 0 {
+        String::new()
+    } else {
+        money::say(b.cap_minor as f64 / 100.0, &money::symbol(&b.currency))
+    }
+}
+
+/// What the budget says about what is to buy (doc 08 §8.2: owned stock costs nothing more), and
+/// whether it is over.
+pub fn budget_words(b: &Budget, to_spend: &[Money], unpriced: bool) -> (String, bool) {
+    let symbol = money::symbol(&b.currency);
+    let spend: f64 = to_spend
+        .iter()
+        .filter(|m| money::same(&m.currency, &b.currency))
+        .map(|m| m.amount)
+        .sum();
+    let elsewhere: Vec<String> = to_spend
+        .iter()
+        .filter(|m| !money::same(&m.currency, &b.currency))
+        .map(|m| money::code(&m.currency))
+        .collect();
+    if !elsewhere.is_empty() && spend == 0.0 {
+        return (
+            format!(
+                "The budget is in {}; the prices are in {}: they are not compared.",
+                money::code(&b.currency),
+                elsewhere.join(" and ")
+            ),
+            false,
+        );
+    }
+    let unknown = if unpriced {
+        " Some things to buy have no price yet."
+    } else {
+        ""
+    };
+    if b.spend_only_if_needed && b.cap_minor == 0 {
+        return if spend > 0.0 {
+            (
+                format!(
+                    "Only what you have: about {} more would be needed.{unknown}",
+                    money::say(spend, &symbol)
+                ),
+                true,
+            )
+        } else {
+            (
+                format!("Only what you have: nothing to buy.{unknown}"),
+                false,
+            )
+        };
+    }
+    let cap = b.cap_minor as f64 / 100.0;
+    let mut words = format!(
+        "Budget: about {} to buy, of {}.",
+        money::say(spend, &symbol),
+        money::say(cap, &symbol)
+    );
+    let over = spend > cap;
+    if over {
+        words.push_str(&format!(
+            " Over by about {}.",
+            money::say(spend - cap, &symbol)
+        ));
+    } else if spend * 5.0 >= cap * 4.0 {
+        words.push_str(" That is most of it.");
+    }
+    words.push_str(unknown);
+    (words, over)
 }
 
 /// A stock line for the workshop, made from something bought: the words quick-add reads it from,
@@ -1138,7 +1269,12 @@ pub fn bought_line(b: &Buy, sources: &[Source]) -> Option<NewLine> {
 }
 
 /// Draws Stock & Cut.
-pub fn show(ui: &mut Ui, cut: &mut StockCut, p: &Palette) -> Option<CutAction> {
+pub fn show(
+    ui: &mut Ui,
+    cut: &mut StockCut,
+    budget: Option<&Budget>,
+    p: &Palette,
+) -> Option<CutAction> {
     let mut action = None;
     let mut chosen: Option<(String, Choice)> = None;
     ScrollArea::vertical()
@@ -1202,7 +1338,12 @@ pub fn show(ui: &mut Ui, cut: &mut StockCut, p: &Palette) -> Option<CutAction> {
                     }
                     // The picture first (the meter and the cuts), then what to buy, then the
                     // parts with their choices.
-                    card(ui, p, |ui| meter(ui, cut, p));
+                    card(ui, p, |ui| {
+                        meter(ui, cut, p);
+                        if let Some(a) = budget_row(ui, cut, budget, p) {
+                            action = Some(a);
+                        }
+                    });
                     ui.add_space(10.0);
                     card(ui, p, |ui| cuts(ui, cut, p));
                     ui.add_space(10.0);
@@ -1309,6 +1450,80 @@ fn meter(ui: &mut Ui, cut: &StockCut, p: &Palette) {
              foot\u{201d}).",
         );
     }
+}
+
+/// The budget against what is to buy, and the way to set or change it (doc 05's budget question,
+/// asked where the cost is: doc 19 S10.1).
+fn budget_row(
+    ui: &mut Ui,
+    cut: &mut StockCut,
+    budget: Option<&Budget>,
+    p: &Palette,
+) -> Option<CutAction> {
+    let mut action = None;
+    let currency = cut.currency();
+    if cut.budget_text.is_some() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Budget").size(13.0).color(p.ink));
+            let only = cut.budget_only;
+            if let Some(text) = cut.budget_text.as_mut() {
+                ui.add_enabled(
+                    !only,
+                    egui::TextEdit::singleline(text)
+                        .hint_text(format!("{}150", money::symbol(&currency)))
+                        .desired_width(90.0),
+                );
+            }
+            ui.checkbox(
+                &mut cut.budget_only,
+                RichText::new("Only what I have").size(13.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui.add(plain_button(p, "Keep")).clicked() {
+                match budget_from(text_or(&cut.budget_text), cut.budget_only, &currency) {
+                    Ok(b) => {
+                        action = Some(CutAction::Budget(b));
+                        cut.budget_text = None;
+                        cut.hint = None;
+                    }
+                    Err(e) => cut.hint = Some(e),
+                }
+            }
+            if ui.add(plain_button(p, "Cancel")).clicked() {
+                cut.budget_text = None;
+                cut.hint = None;
+            }
+        });
+        return action;
+    }
+    ui.horizontal_wrapped(|ui| {
+        let spend = cut.plan.to_spend();
+        let unpriced = cut.plan.buy.iter().any(|b| b.each.is_none());
+        let label = match budget {
+            Some(b) => {
+                let (words, over) = budget_words(b, &spend, unpriced);
+                ui.label(RichText::new(words).size(13.0).color(p.ink));
+                if over {
+                    chip(ui, p, "over budget");
+                }
+                "Change the budget"
+            }
+            None => {
+                muted(ui, p, "No budget said for this project.");
+                "Set a budget"
+            }
+        };
+        if ui.add(plain_button(p, label)).clicked() {
+            cut.budget_only = budget.is_some_and(|b| b.spend_only_if_needed && b.cap_minor == 0);
+            cut.budget_text = Some(budget.map(budget_text).unwrap_or_default());
+        }
+    });
+    action
+}
+
+fn text_or(text: &Option<String>) -> &str {
+    text.as_deref().unwrap_or("")
 }
 
 fn parts_table(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<(String, Choice)> {
@@ -2051,6 +2266,64 @@ mod tests {
         let plan = super::plan(parts, &odd, &BTreeMap::new(), &metric());
         assert_eq!(plan.buy.len(), 1);
         assert_eq!(bought_line(&plan.buy[0], &odd), None);
+    }
+
+    #[test]
+    fn a_budget_is_typed_like_a_price_or_is_only_what_you_have() {
+        let b = budget_from(" $150 ", false, "GBP").unwrap().unwrap();
+        assert_eq!((b.cap_minor, b.currency.as_str()), (15000, "USD"));
+        assert!(!b.spend_only_if_needed);
+        assert_eq!(budget_text(&b), "$150.00");
+        let b = budget_from("80", false, "GBP").unwrap().unwrap();
+        assert_eq!(
+            (b.cap_minor, b.currency.as_str()),
+            (8000, "GBP"),
+            "no currency: the rack's"
+        );
+        let only = budget_from("$150", true, "$").unwrap().unwrap();
+        assert!(only.spend_only_if_needed && only.cap_minor == 0);
+        assert_eq!(only.currency, "USD");
+        assert_eq!(budget_text(&only), "");
+        assert_eq!(
+            budget_from("  ", false, "USD"),
+            Ok(None),
+            "nothing typed: no budget"
+        );
+        assert!(budget_from("cheap", false, "USD")
+            .unwrap_err()
+            .contains("not an amount"));
+        assert!(budget_from("$0", false, "USD")
+            .unwrap_err()
+            .contains("Only what I have"));
+    }
+
+    #[test]
+    fn the_budget_is_held_against_what_is_to_buy_only() {
+        let cap = |amount: &str| budget_from(amount, false, "USD").unwrap().unwrap();
+        let spend = |text: &str| vec![money::read(text).unwrap()];
+        let (words, over) = budget_words(&cap("$150"), &spend("$9.07"), false);
+        assert_eq!(words, "Budget: about $9.07 to buy, of $150.00.");
+        assert!(!over);
+        let (words, over) = budget_words(&cap("$150"), &spend("$130"), false);
+        assert!(words.ends_with("That is most of it.") && !over, "{words}");
+        let (words, over) = budget_words(&cap("$150"), &spend("$160"), true);
+        assert!(over);
+        assert!(words.contains("Over by about $10.00."), "{words}");
+        assert!(
+            words.ends_with("Some things to buy have no price yet."),
+            "{words}"
+        );
+        let only = budget_from("", true, "USD").unwrap().unwrap();
+        assert_eq!(
+            budget_words(&only, &spend("$9.07"), false),
+            (
+                "Only what you have: about $9.07 more would be needed.".to_string(),
+                true
+            )
+        );
+        assert!(!budget_words(&only, &[], false).1);
+        let (words, over) = budget_words(&cap("$150"), &spend("\u{a3}20"), false);
+        assert!(words.contains("not compared") && !over, "{words}");
     }
 
     #[test]

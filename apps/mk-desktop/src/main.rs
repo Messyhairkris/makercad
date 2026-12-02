@@ -5,7 +5,7 @@
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
 //!          [--direct] [--blank [--journey 0|1|2] [--tool outline|circle|solid|sizes|hole|round] [--fit]]
-//!          [--frame]
+//!          [--frame] [--inches]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -27,7 +27,8 @@
 //! project's first moment (`--journey N` takes the first N steps with their default answers: 1
 //! draws the outline, 2 also makes it solid; `--tool` opens that tool's task panel; `--fit` frames
 //! the design alone, as with `--sample`); `--frame` opens doc 08's dresser frame (18 pine parts)
-//! on the Stock & Cut tab, its cuts laid out on the workshop's boards; `--search` opens command
+//! on the Stock & Cut tab, its cuts laid out on the workshop's boards; `--inches` (with `--blank`)
+//! makes the empty design an unsaved project measured in inches; `--search` opens command
 //! search with TEXT typed; `--msaa` sets the view's anti-aliasing samples per pixel (by default 1
 //! while the view moves, and a still view is drawn once supersampled); `--windowed` does not
 //! maximize. `--screenshot` draws the window,
@@ -60,6 +61,7 @@ struct Args {
     direct: bool,
     blank: bool,
     frame: bool,
+    inches: bool,
     journey: usize,
     tool: Option<mk_desktop::tools::Tool>,
     search: Option<String>,
@@ -71,7 +73,7 @@ struct Args {
 }
 
 const USAGE: &str = "usage: makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS] \
-                     [--tab design|stock|plan|build|space|share]] [--quest STEP] [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--frame] [--search TEXT] [--msaa 1|2|4] [--windowed] \
+                     [--tab design|stock|plan|build|space|share]] [--quest STEP] [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--frame] [--inches] [--search TEXT] [--msaa 1|2|4] [--windowed] \
                      [--screenshot PATH] [--look daydream|pastel|night-workshop] [--size WxH]";
 
 fn parse_args() -> Result<Args, String> {
@@ -92,6 +94,7 @@ fn parse_args() -> Result<Args, String> {
         direct: false,
         blank: false,
         frame: false,
+        inches: false,
         journey: 0,
         tool: None,
         search: None,
@@ -147,6 +150,7 @@ fn parse_args() -> Result<Args, String> {
             "--direct" => a.direct = true,
             "--blank" => a.blank = true,
             "--frame" => a.frame = true,
+            "--inches" => a.inches = true,
             "--journey" => {
                 let v = value()?;
                 let n: usize = v.parse().map_err(|_| format!("--journey STEPS, not {v}"))?;
@@ -289,6 +293,7 @@ fn main() {
         direct: args.direct,
         blank: args.blank,
         frame: args.frame,
+        inches: args.inches,
         journey: args.journey,
         tool: args.tool,
     };

@@ -63,17 +63,66 @@ impl Stage {
         }
     }
 
+    /// The key a skip is logged under ("material").
+    pub fn key(self) -> &'static str {
+        match self {
+            Stage::Intent => "intent",
+            Stage::Space => "space",
+            Stage::Sketch => "sketch",
+            Stage::Model => "model",
+            Stage::Material => "material",
+            Stage::Plan => "plan",
+            Stage::Build => "build",
+            Stage::Log => "log",
+        }
+    }
+
+    /// The stage a key names.
+    pub fn from_key(key: &str) -> Option<Stage> {
+        Stage::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// Whether its step can be skipped (S5.4): what it is for, what it's made of, the cuts, the
+    /// build and the log. Not where it goes (it is worked out, never asked), nor drawing it or
+    /// making it solid: those make the thing.
+    pub fn skippable(self) -> bool {
+        matches!(
+            self,
+            Stage::Intent | Stage::Material | Stage::Plan | Stage::Build | Stage::Log
+        )
+    }
+
     /// Where the stage's work happens today, if anywhere: the rail's click goes there.
     pub fn place(self) -> Option<Env> {
         match self {
             Stage::Intent => None,
             Stage::Space => Some(Env::Space),
-            Stage::Sketch | Stage::Model => Some(Env::Design),
-            Stage::Material => Some(Env::Stock),
-            Stage::Plan => Some(Env::Plan),
+            // What it's made of is chosen over the canvas; the cuts are laid out in Stock & Cut.
+            Stage::Sketch | Stage::Model | Stage::Material => Some(Env::Design),
+            Stage::Plan => Some(Env::Stock),
             Stage::Build => Some(Env::Build),
             Stage::Log => Some(Env::Share),
         }
+    }
+}
+
+/// A set of stages: the ones skipped (S5.4), or the ones whose cost has been told (S10.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stages(u8);
+
+impl Stages {
+    fn bit(stage: Stage) -> u8 {
+        1 << Stage::ALL.iter().position(|s| *s == stage).unwrap_or(0)
+    }
+
+    /// Whether `stage` is in the set.
+    pub fn has(self, stage: Stage) -> bool {
+        self.0 & Self::bit(stage) != 0
+    }
+
+    /// The set with `stage` in it.
+    pub fn with(self, stage: Stage) -> Self {
+        Self(self.0 | Self::bit(stage))
     }
 }
 
@@ -94,6 +143,8 @@ pub struct Facts {
     pub built: bool,
     /// The log is written up (Share, P5).
     pub logged: bool,
+    /// The stages the person skipped (S5.4): the journey goes on past them, and never asks again.
+    pub skipped: Stages,
 }
 
 /// Where a stage stands.
@@ -101,6 +152,8 @@ pub struct Facts {
 pub enum State {
     /// Done: the facts say so.
     Done,
+    /// Skipped (S5.4): passed by, never shown as incomplete; it can still be done.
+    Skipped,
     /// The stage of the one next action.
     Now,
     /// Not yet. Still shown, greyed.
@@ -163,7 +216,8 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
         act,
         comes_in,
     };
-    if !f.intent {
+    let open = |stage: Stage, is_done: bool| !is_done && !f.skipped.has(stage);
+    if open(Stage::Intent, f.intent) {
         return Some(step(
             Stage::Intent,
             "Say what it is for",
@@ -194,7 +248,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             None,
         ));
     }
-    if !f.material {
+    if open(Stage::Material, f.material) {
         return Some(step(
             Stage::Material,
             "Choose what it's made of",
@@ -204,7 +258,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             None,
         ));
     }
-    if !f.plan {
+    if open(Stage::Plan, f.plan) {
         return Some(step(
             Stage::Plan,
             "Lay out the cuts",
@@ -214,7 +268,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             None,
         ));
     }
-    if !f.built {
+    if open(Stage::Build, f.built) {
         return Some(step(
             Stage::Build,
             "Follow the build steps",
@@ -224,7 +278,7 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             Some("P4"),
         ));
     }
-    if !f.logged {
+    if open(Stage::Log, f.logged) {
         return Some(step(
             Stage::Log,
             "Write down what happened",
@@ -237,6 +291,47 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
     None
 }
 
+/// Where the project keeps its steps' log (S5.4): one JSON line per stage skipped, and per skip
+/// whose cost has been told (S10.11), so neither is asked or said again.
+pub const STEPS_ENTRY: &str = "log/steps.jsonl";
+
+/// One line of the steps' log: `{"at":"2026-12-01","skipped":"material"}`.
+pub fn step_line(what: &str, stage: Stage, day: &str) -> String {
+    serde_json::json!({ "at": day, (what): stage.key() }).to_string() + "\n"
+}
+
+/// The stages the log says were skipped, and the ones whose cost was told. Lines it cannot read
+/// are passed over.
+pub fn read_steps(log: &[u8]) -> (Stages, Stages) {
+    let mut skipped = Stages::default();
+    let mut told = Stages::default();
+    for line in String::from_utf8_lossy(log).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let stage = |k: &str| v[k].as_str().and_then(Stage::from_key);
+        if let Some(st) = stage("skipped") {
+            skipped = skipped.with(st);
+        }
+        if let Some(st) = stage("told") {
+            told = told.with(st);
+        }
+    }
+    (skipped, told)
+}
+
+/// What an earlier skip costs at the step of `stage`, in terms of the work (S10.11), said once:
+/// what it's made of, skipped, when the cuts come to be laid out.
+pub fn skip_cost(stage: Stage, f: &Facts) -> Option<&'static str> {
+    match stage {
+        Stage::Plan if f.skipped.has(Stage::Material) && !f.material => Some(
+            "You haven't said what it's made of, so the cuts take any board or sheet that fits \
+             and its weight is not known.",
+        ),
+        _ => None,
+    }
+}
+
 /// Every stage with where it stands: done by the facts, the next action's stage is Now, the
 /// rest Later.
 pub fn states(name: &str, f: &Facts) -> [(Stage, State); 8] {
@@ -246,6 +341,8 @@ pub fn states(name: &str, f: &Facts) -> [(Stage, State); 8] {
             State::Now
         } else if done(stage, f) {
             State::Done
+        } else if f.skipped.has(stage) {
+            State::Skipped
         } else {
             State::Later
         };
@@ -337,6 +434,7 @@ mod tests {
                     plan: true,
                     built: true,
                     logged: true,
+                    skipped: Stages::default(),
                 },
                 None,
                 "",
@@ -359,6 +457,58 @@ mod tests {
         assert_eq!(s.object, "of Spice rack");
         let s = next_step("", &facts(true, false, false)).unwrap();
         assert_eq!(s.object, "of the part");
+    }
+
+    /// A skipped step is passed by and never asked again (S5.4); the rail shows it skipped, not
+    /// incomplete; drawing and making it solid cannot be skipped.
+    #[test]
+    fn a_skipped_step_is_passed_by_and_never_shown_as_incomplete() {
+        let f = Facts {
+            skipped: Stages::default().with(Stage::Material),
+            ..facts(true, true, false)
+        };
+        let s = next_step("x", &f).unwrap();
+        assert_eq!(s.stage, Stage::Plan, "past what it's made of");
+        let st = states("x", &f);
+        assert_eq!(st[4], (Stage::Material, State::Skipped));
+        assert_eq!(st[5], (Stage::Plan, State::Now));
+        // Done after all, it is done, not skipped.
+        let done = Facts {
+            material: true,
+            ..f
+        };
+        assert_eq!(states("x", &done)[4], (Stage::Material, State::Done));
+        assert!(Stage::Material.skippable() && Stage::Plan.skippable());
+        assert!(!Stage::Sketch.skippable() && !Stage::Model.skippable());
+        assert!(!Stage::Space.skippable());
+        for stage in Stage::ALL {
+            assert_eq!(Stage::from_key(stage.key()), Some(stage));
+        }
+    }
+
+    #[test]
+    fn the_steps_log_is_lines_of_what_was_skipped_and_told() {
+        let mut log = step_line("skipped", Stage::Material, "2026-12-01").into_bytes();
+        log.extend(b"not json\n");
+        log.extend(step_line("told", Stage::Plan, "2026-12-02").into_bytes());
+        let (skipped, told) = read_steps(&log);
+        assert!(skipped.has(Stage::Material) && !skipped.has(Stage::Plan));
+        assert!(told.has(Stage::Plan) && !told.has(Stage::Material));
+        assert_eq!(read_steps(b""), (Stages::default(), Stages::default()));
+        assert!(step_line("skipped", Stage::Log, "d").ends_with("\"skipped\":\"log\"}\n"));
+    }
+
+    /// The cost of a skip is said in terms of the work, at the step it matters to (S10.11).
+    #[test]
+    fn a_skip_says_what_it_costs_where_it_matters() {
+        let f = Facts {
+            skipped: Stages::default().with(Stage::Material),
+            ..facts(true, true, false)
+        };
+        assert!(skip_cost(Stage::Plan, &f).is_some_and(|w| w.contains("any board")));
+        assert_eq!(skip_cost(Stage::Build, &f), None);
+        let not_skipped = facts(true, true, false);
+        assert_eq!(skip_cost(Stage::Plan, &not_skipped), None);
     }
 
     #[test]
@@ -451,6 +601,7 @@ mod tests {
             plan: true,
             built: true,
             logged: true,
+            skipped: Stages::default(),
         };
         assert!(states("x", &all).iter().all(|(_, s)| *s == State::Done));
     }

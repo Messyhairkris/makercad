@@ -573,6 +573,18 @@ fn i2_budget_cap_zero_is_bad() {
     assert_eq!(intent.validate(), Err(ProjectError::BadBudget));
 }
 
+/// "Only what I have" (the Quest's answer): nothing to spend, spending only if needed.
+#[test]
+fn i2_only_what_i_have_is_a_budget() {
+    let mut intent = dresser();
+    intent.budget = Some(Budget {
+        cap_minor: 0,
+        currency: "GBP".to_string(),
+        spend_only_if_needed: true,
+    });
+    assert_eq!(intent.validate(), Ok(()));
+}
+
 #[test]
 fn i2_blank_currency_is_bad() {
     let mut intent = dresser();

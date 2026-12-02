@@ -644,6 +644,14 @@ pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option
                     .circle_stroke(dot, 6.0, Stroke::new(3.0, kit.p.ink));
                 kit.p.ink
             }
+            State::Skipped => {
+                // Passed by on purpose (S5.4): a short dash, never the empty "not yet" ring.
+                ui.painter().line_segment(
+                    [dot - vec2(4.5, 0.0), dot + vec2(4.5, 0.0)],
+                    Stroke::new(1.5, kit.p.muted),
+                );
+                kit.p.muted
+            }
             State::Later => {
                 ui.painter().circle_filled(dot, 4.5, kit.p.bg2);
                 ui.painter()
@@ -667,6 +675,7 @@ pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option
         let state_words = match state {
             State::Done => "done",
             State::Now => "the next step is here",
+            State::Skipped => "skipped; you can still do it",
             State::Later => "not yet",
         };
         let mut hint = format!(
@@ -689,13 +698,16 @@ pub fn project_rail(ui: &mut Ui, kit: &mut Kit<'_>, m: &RailModel<'_>) -> Option
 /// comes instead of offering a button that does nothing. `shown` false folds it to one line
 /// (S10.10). While the step is being done where the person is (its task panel open, or its tab
 /// in front) that place's button is the one accent, so the strip says what to do there instead
-/// (`doing`). Returns what was clicked.
+/// (`doing`). A step that can be skipped (S5.4) has a quiet "Skip this step" beside it; `note`
+/// is what an earlier skip costs here (S10.11), shown in place of the why line. Returns what was
+/// clicked.
 pub fn step_strip(
     ui: &mut Ui,
     kit: &mut Kit<'_>,
     step: Option<&Step>,
     shown: bool,
     doing: Option<&str>,
+    note: Option<&str>,
 ) -> Option<Act> {
     let mut act = None;
     if !shown {
@@ -753,12 +765,15 @@ pub fn step_strip(
                 );
                 ui.label(RichText::new(&step.object).size(16.0).color(kit.p.ink));
             });
-            // The why line (S4.4): one sentence, under the step.
-            ui.label(
-                RichText::new(format!("Why: {}", step.why))
-                    .size(11.0)
-                    .color(kit.p.muted),
-            );
+            // The why line (S4.4): one sentence, under the step; once, what a skip costs here.
+            match note {
+                Some(note) => ui.label(RichText::new(note).size(11.0).color(kit.p.ink)),
+                None => ui.label(
+                    RichText::new(format!("Why: {}", step.why))
+                        .size(11.0)
+                        .color(kit.p.muted),
+                ),
+            };
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
@@ -772,6 +787,25 @@ pub fn step_strip(
                 .clicked()
             {
                 act = Some(Act::ShowSteps(false));
+            }
+            ui.add_space(12.0);
+            // Skipping is quiet and never counted against anyone (S5.4): plain words, not a
+            // second button.
+            if step.stage.skippable()
+                && ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new("Skip this step")
+                                .size(11.0)
+                                .underline()
+                                .color(kit.p.muted),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text("Go on without it. It stays in the rail if you want it later.")
+                    .clicked()
+            {
+                act = Some(Act::Skip(step.stage));
             }
             ui.add_space(12.0);
             match (step.act, step.comes_in) {

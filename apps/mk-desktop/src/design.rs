@@ -107,6 +107,8 @@ pub struct Design {
     edits: u64,
     /// Which design this is, from the same counter: another design is another number.
     id: u64,
+    /// The measuring system the bench's mat is ruled in (the project's).
+    mat: mk_units::system::System,
 }
 
 /// Where [`Design::edits`] numbers come from.
@@ -199,6 +201,7 @@ impl Design {
             outline_z: 0.0,
             edits: next_edit(),
             id: next_edit(),
+            mat: mk_units::system::System::Metric,
         };
         design.home_view();
         Ok(design)
@@ -484,6 +487,16 @@ impl Design {
             mass_g: b.get("mass_g").and_then(Value::as_f64),
             material: b.get("material")?.as_str()?.to_string(),
         })
+    }
+
+    /// Rules the bench's mat in `system` (the project's): 10 mm, or quarter inches. The view is
+    /// drawn again only when it changes.
+    pub fn set_mat(&mut self, system: mk_units::system::System) {
+        if self.mat != system {
+            self.mat = system;
+            self.scene_dirty = true;
+            self.picture_dirty = true;
+        }
     }
 
     /// A number that moves on every edit, and is another number for another design.
@@ -1151,7 +1164,7 @@ impl Design {
             bounds.add(max);
         }
         scene.meshes.extend(stage.meshes(half));
-        scene.lines.extend(stage.lines());
+        scene.lines.extend(stage.lines(self.mat));
         if self.show_sancho {
             if let Some(figure) = self.sancho.as_mut() {
                 scene.meshes.push(figure.mesh_at(stage.sancho));

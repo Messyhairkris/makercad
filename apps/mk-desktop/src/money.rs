@@ -95,6 +95,38 @@ pub fn totals<'a>(amounts: impl IntoIterator<Item = &'a Money>) -> Vec<Money> {
     out
 }
 
+/// The symbols that stand for a currency code, as people write them.
+const CODES: [(&str, &str); 5] = [
+    ("$", "USD"),
+    ("\u{a3}", "GBP"),
+    ("\u{20ac}", "EUR"),
+    ("\u{a5}", "JPY"),
+    ("\u{20b9}", "INR"),
+];
+
+/// The code a currency as written stands for ("$" is "USD"); a code is itself, in capitals.
+pub fn code(currency: &str) -> String {
+    let c = currency.trim();
+    CODES
+        .iter()
+        .find(|(symbol, _)| *symbol == c)
+        .map_or_else(|| c.to_uppercase(), |(_, code)| (*code).to_string())
+}
+
+/// The symbol for a code ("USD" is "$"), else the code itself.
+pub fn symbol(code: &str) -> String {
+    let c = code.trim().to_uppercase();
+    CODES
+        .iter()
+        .find(|(_, k)| *k == c)
+        .map_or(c, |(symbol, _)| (*symbol).to_string())
+}
+
+/// Whether two currencies as written are the same one ("$" and "usd").
+pub fn same(a: &str, b: &str) -> bool {
+    code(a) == code(b)
+}
+
 /// Totals as words: "$18.20", "$18.20 and £4.00".
 pub fn say_totals(totals: &[Money]) -> String {
     totals
@@ -152,5 +184,16 @@ mod tests {
         assert_eq!(say_totals(&t), "$10.20 and \u{a3}4.00");
         // What was read is said back as it would be typed.
         assert_eq!(read(&a.words()), Some(a));
+    }
+
+    #[test]
+    fn a_symbol_and_its_code_are_the_same_currency() {
+        assert_eq!(code("$"), "USD");
+        assert_eq!(code(" usd "), "USD");
+        assert_eq!(code("\u{a3}"), "GBP");
+        assert_eq!(symbol("gbp"), "\u{a3}");
+        assert_eq!(symbol("CHF"), "CHF");
+        assert!(same("$", "USD") && same("\u{20ac}", "eur"));
+        assert!(!same("$", "\u{a3}"));
     }
 }

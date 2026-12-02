@@ -101,6 +101,8 @@ pub struct Launch {
     /// Open doc 08's dresser frame (18 pine parts) on the Stock & Cut tab (`--frame`, for
     /// screenshots and reviews).
     pub frame: bool,
+    /// With `blank`: an unsaved project measured in inches (`--inches`, for screenshots).
+    pub inches: bool,
     /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
     /// 2: the outline made solid) (`--journey N`).
     pub journey: usize,
@@ -208,6 +210,11 @@ pub struct MakerApp {
     task: Option<tools::TaskPanel>,
     /// Stock & Cut for the open design: its parts, the stock, the cut plan (doc 08).
     cut: Option<stock_cut::StockCut>,
+    /// The steps' log of a design that is not a project yet (which design, the lines): it goes
+    /// into the project when it is saved (doc 19 S5.4).
+    steps_pending: (u64, Vec<u8>),
+    /// The stage whose skip cost the strip is saying now (S10.11): told once the step moves on.
+    telling: Option<journey::Stage>,
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -278,6 +285,8 @@ impl MakerApp {
             steps_shown,
             task: None,
             cut: None,
+            steps_pending: (0, Vec::new()),
+            telling: None,
             search: shell::Search::default(),
             examples,
             commands,
@@ -361,6 +370,12 @@ impl MakerApp {
                         .ok()
                         .map(|mut project| {
                             project.set_units(mk_units::system::System::Imperial);
+                            // A sample budget, so the page shows the cost against one.
+                            project.intent.budget = Some(mk_project::project::Budget {
+                                cap_minor: 5000,
+                                currency: "USD".into(),
+                                spend_only_if_needed: false,
+                            });
                             project
                         });
                     app.screen = Screen::Design;
@@ -371,6 +386,15 @@ impl MakerApp {
         }
         if app.launch.blank {
             app.open_blank();
+            if app.launch.inches {
+                app.project =
+                    project_file::Project::new("Spice rack", "")
+                        .ok()
+                        .map(|mut project| {
+                            project.set_units(mk_units::system::System::Imperial);
+                            project
+                        });
+            }
             let system = app.units_now().system();
             let (w, d, h) = tools::defaults(system);
             if let Some(design) = app.design.as_mut() {
@@ -550,6 +574,48 @@ impl MakerApp {
         }
     }
 
+    /// The open design's steps' log: the project's, else what this session has for the design.
+    fn steps_log(&self) -> Vec<u8> {
+        if let Some(project) = self.project.as_ref() {
+            return project
+                .others
+                .iter()
+                .find(|(n, _)| n == journey::STEPS_ENTRY)
+                .map(|(_, b)| b.clone())
+                .unwrap_or_default();
+        }
+        let id = self.design.as_ref().map(design::Design::id);
+        match id {
+            Some(id) if id == self.steps_pending.0 => self.steps_pending.1.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Adds a line to the steps' log ("skipped" or "told" a stage, dated today).
+    fn log_step(&mut self, what: &str, stage: journey::Stage) {
+        let line = journey::step_line(what, stage, &shell::today());
+        if let Some(project) = self.project.as_mut() {
+            match project
+                .others
+                .iter_mut()
+                .find(|(n, _)| n == journey::STEPS_ENTRY)
+            {
+                Some((_, bytes)) => bytes.extend_from_slice(line.as_bytes()),
+                None => project
+                    .others
+                    .push((journey::STEPS_ENTRY.to_string(), line.into_bytes())),
+            }
+            return;
+        }
+        let Some(id) = self.design.as_ref().map(design::Design::id) else {
+            return;
+        };
+        if self.steps_pending.0 != id {
+            self.steps_pending = (id, Vec::new());
+        }
+        self.steps_pending.1.extend_from_slice(line.as_bytes());
+    }
+
     /// "Keep this cut plan": the plan goes into the project (written on its next save), and the
     /// strip's "Lay out the cuts" step is done. Returns what to tell the person.
     fn keep_cut(&mut self) -> String {
@@ -584,6 +650,14 @@ impl MakerApp {
                     self.project = Some(project);
                 }
                 Err(e) => return format!("Not saved: {e}"),
+            }
+        }
+        // A steps' log kept before the project existed goes into it now.
+        let id = self.design.as_ref().map(design::Design::id);
+        if let (Some(project), Some(id)) = (self.project.as_mut(), id) {
+            if self.steps_pending.0 == id && !self.steps_pending.1.is_empty() {
+                let lines = std::mem::take(&mut self.steps_pending.1);
+                put_entry(project, journey::STEPS_ENTRY, lines);
             }
         }
         // A cut plan kept before the project existed goes into it now.
@@ -719,8 +793,14 @@ impl MakerApp {
                         .design
                         .as_ref()
                         .is_some_and(design::Design::has_outline);
+                let has_part = self.design.as_ref().is_some_and(design::Design::has_body);
                 if drawn {
                     self.run(Act::OpenTool(tools::Tool::Sizes), now);
+                } else if stage == journey::Stage::Intent {
+                    // Asked over the canvas (S10.1), done, skipped or not yet.
+                    self.run(Act::OpenTool(tools::Tool::Intent), now);
+                } else if stage == journey::Stage::Material && has_part {
+                    self.run(Act::OpenTool(tools::Tool::Material), now);
                 } else if let Some(env) = stage.place() {
                     self.run(Act::Tab(env), now);
                 }
@@ -796,6 +876,13 @@ impl MakerApp {
             },
             Act::Later(l) if l.phase == "now" => say(format!("{}: {}", l.what, l.note), 6.0),
             Act::Later(l) => say(format!("{} comes in {}. {}", l.what, l.phase, l.note), 7.0),
+            Act::Skip(stage) => {
+                // Silent, like advancing (S5.6): the strip shows the next step.
+                if self.design.is_some() && stage.skippable() {
+                    self.log_step("skipped", stage);
+                    self.task = None;
+                }
+            }
             Act::Tab(env) => {
                 if self.design.is_some() {
                     self.env = env;
@@ -1227,6 +1314,7 @@ impl MakerApp {
                 .cut
                 .as_ref()
                 .is_some_and(|c| c.is_kept() && design.is_some_and(|d| d.edits() == c.stamp)),
+            skipped: journey::read_steps(&self.steps_log()).0,
             ..journey::Facts::default()
         }
     }
@@ -1260,6 +1348,19 @@ impl MakerApp {
         let about = self.design.as_ref().and_then(|d| d.about.clone());
         let step = journey::next_step(&name, &facts);
         let states = journey::states(&name, &facts);
+        // What an earlier skip costs here, said once (S10.11): told when the step moves on.
+        let told = journey::read_steps(&self.steps_log()).1;
+        let here = step.as_ref().map(|s| s.stage);
+        if let Some(was) = self.telling.filter(|was| Some(*was) != here) {
+            self.log_step("told", was);
+            self.telling = None;
+        }
+        let note = here
+            .filter(|stage| !told.has(*stage))
+            .and_then(|stage| journey::skip_cost(stage, &facts));
+        if note.is_some() {
+            self.telling = here;
+        }
         // Where the step is already being done, its own button is the one accent (S3.4).
         let doing = if tool_open {
             Some("Fill in the panel on the left, then press Enter")
@@ -1269,6 +1370,7 @@ impl MakerApp {
             None
         };
         let units = self.units_now().key().to_string();
+        let system = self.units_now().system();
         let date = shell::today();
         let mut acts: Vec<Act> = Vec::new();
         {
@@ -1321,6 +1423,7 @@ impl MakerApp {
                             step.as_ref(),
                             steps_shown,
                             doing,
+                            note,
                         ))
                     });
                 let rail = shell::RailModel {
@@ -1358,6 +1461,10 @@ impl MakerApp {
         let render_state = self.render_state.clone();
         let mut outcome = None;
         let mut cut_action = None;
+        let budget = self
+            .project
+            .as_ref()
+            .and_then(|project| project.intent.budget.clone());
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
@@ -1373,6 +1480,7 @@ impl MakerApp {
                         .as_ref()
                         .is_some_and(tools::TaskPanel::picks_edges);
                     if let Some(design) = self.design.as_mut() {
+                        design.set_mat(system);
                         let view = design.show(ui, render_state.as_ref(), &p, drawing);
                         if let Some(task) = self.task.as_mut() {
                             match task.tool {
@@ -1435,7 +1543,7 @@ impl MakerApp {
                 } else if let (Env::Stock, Some(cut)) = (env, self.cut.as_mut()) {
                     egui::Frame::new().fill(p.bg2).show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
-                        cut_action = stock_cut::show(ui, cut, &p);
+                        cut_action = stock_cut::show(ui, cut, budget.as_ref(), &p);
                     });
                 } else {
                     egui::Frame::new().fill(p.bg2).show(ui, |ui| {
@@ -1472,6 +1580,23 @@ impl MakerApp {
             }
             Some(stock_cut::CutAction::Bought(index)) => {
                 let said = self.bought(index);
+                self.notice = Some((said, now + 6.0));
+            }
+            Some(stock_cut::CutAction::Budget(budget)) => {
+                let said = match self.project.as_mut() {
+                    Some(project) => {
+                        let said = match &budget {
+                            Some(b) if b.spend_only_if_needed && b.cap_minor == 0 => {
+                                "Budget kept: only what you have.".to_string()
+                            }
+                            Some(b) => format!("Budget kept: {}.", stock_cut::budget_text(b)),
+                            None => "No budget now.".to_string(),
+                        };
+                        project.intent.budget = budget;
+                        format!("{said} Save (Ctrl+S) writes it into the project file.")
+                    }
+                    None => "Save this as a project first; then it can have a budget.".into(),
+                };
                 self.notice = Some((said, now + 6.0));
             }
             None => {}

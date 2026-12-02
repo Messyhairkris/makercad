@@ -316,7 +316,9 @@ impl Intent {
         }
         // budget checks
         if let Some(b) = &self.budget {
-            if b.cap_minor == 0 {
+            // A cap of nothing is a budget only as "spend only what is needed" ("only what I
+            // have", the Quest's answer); as a cap it is a mistake.
+            if b.cap_minor == 0 && !b.spend_only_if_needed {
                 return Err(ProjectError::BadBudget);
             }
             if b.currency.trim().is_empty() {

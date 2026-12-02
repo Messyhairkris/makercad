@@ -1807,6 +1807,20 @@ mod tests {
         assert!(inventory["tools"].as_array().is_some_and(|t| !t.is_empty()));
     }
 
+    /// "Only what I have" is a budget a project can be saved with (it was refused as a cap of
+    /// nothing until 2026-12-01, so such a project could not be saved).
+    #[test]
+    fn only_what_i_have_is_a_budget_the_project_file_keeps() {
+        let mut np = NewProject::new(true);
+        np.budget = Some(BudgetPick::OnlyWhatIHave);
+        let created = np.finish(true).unwrap();
+        let budget = created.budget.clone().unwrap();
+        assert!(budget.spend_only_if_needed && budget.cap_minor == 0);
+        let mut intent = mk_project::project::Intent::new("Alcove dresser", "A dresser").unwrap();
+        intent.budget = Some(budget);
+        assert_eq!(intent.validate(), Ok(()));
+    }
+
     #[test]
     fn skip_to_designing_makes_a_project_from_nothing() {
         let mut np = NewProject::new(true);

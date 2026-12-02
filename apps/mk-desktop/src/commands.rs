@@ -123,6 +123,8 @@ pub enum Act {
     ShowSteps(bool),
     /// Go to where a stage's work happens (the Project rail).
     GoToStage(crate::journey::Stage),
+    /// "Skip this step" on the strip (doc 19 S5.4).
+    Skip(crate::journey::Stage),
     /// Open a modelling tool's task panel (doc 19 S2.4).
     OpenTool(crate::tools::Tool),
     /// Not built yet.
