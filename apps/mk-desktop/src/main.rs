@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round [--on top|front|right|back|left]] [--fit]]
+//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round|bevel [--on top|front|right|back|left]] [--fit]]
 //!          [--frame [--copies N] [--saw NAME]] [--inches] [--marking edge|corner|face|space] [--roll N]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
@@ -184,6 +184,7 @@ fn parse_args() -> Result<Args, String> {
                     "sizes" => mk_desktop::tools::Tool::Sizes,
                     "hole" => mk_desktop::tools::Tool::Hole,
                     "round" => mk_desktop::tools::Tool::Round,
+                    "bevel" => mk_desktop::tools::Tool::Bevel,
                     "circle" => mk_desktop::tools::Tool::Circle,
                     "shape" => mk_desktop::tools::Tool::Shape,
                     "intent" => mk_desktop::tools::Tool::Intent,
@@ -192,7 +193,7 @@ fn parse_args() -> Result<Args, String> {
                     _ => {
                         return Err(format!(
                             "--tool intent, space, outline, circle, shape, solid, material, sizes, \
-                             hole or round, not {v}"
+                             hole, round or bevel, not {v}"
                         ))
                     }
                 });

@@ -42,6 +42,8 @@ pub enum Tool {
     Hole,
     /// Round the part's edges over.
     Round,
+    /// Take the part's edges off at a slant (a chamfer).
+    Bevel,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -67,12 +69,19 @@ impl Tool {
             Tool::Sizes => "Change a size",
             Tool::Hole => crate::design::HOLE_LABEL,
             Tool::Round => crate::design::ROUND_LABEL,
+            Tool::Bevel => crate::design::BEVEL_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
             Tool::Material => crate::design::MATERIAL_LABEL,
             Tool::Space => space::HEADING,
         }
+    }
+
+    /// Whether the tool works on the part's edges (Round over, Bevel): it asks which edges, and a
+    /// click on the part can pick them.
+    pub fn takes_edges(self) -> bool {
+        matches!(self, Tool::Round | Tool::Bevel)
     }
 
     /// What the panel's button says: the verb, so the button names what will happen (S7.3).
@@ -83,6 +92,7 @@ impl Tool {
             Tool::Sizes => "Change it",
             Tool::Hole => "Drill it",
             Tool::Round => "Round it",
+            Tool::Bevel => "Bevel it",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -112,6 +122,10 @@ impl Tool {
             Tool::Round => {
                 "Round the edges over, as a round-over bit or sandpaper would, so they are kind \
                  to hands. Pick which edges, or click them on the part, and how round."
+            }
+            Tool::Bevel => {
+                "Take the edges off at a slant, as a block plane or a sanding block would. Pick \
+                 which edges, or click them on the part, and how far back from the edge."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -162,6 +176,13 @@ pub enum Outcome {
     Round {
         edges: Edges,
         radius_mm: f64,
+        picked: Vec<PickedEdge>,
+    },
+    /// Bevel these edges of the part, this far back from each (mm) along both faces; `picked`
+    /// as for `Round`.
+    Bevel {
+        edges: Edges,
+        distance_mm: f64,
         picked: Vec<PickedEdge>,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
@@ -296,9 +317,9 @@ fn swatch(ui: &mut Ui, p: &Palette, kind: &Kind, on: bool) -> egui::Response {
 pub const TOO_FEW_CORNERS: &str =
     "A shape needs at least three corners. Click them on the grid, one after another.";
 
-/// What a round-over panel set to "The ones I click" says before any edge is clicked.
+/// What a round-over or bevel panel set to "The ones I click" says before any edge is clicked.
 pub const NOTHING_PICKED: &str =
-    "Click the edges to round on the part. A click picks one; a second click on it puts it back.";
+    "Click the edges on the part. A click picks one; a second click on it puts it back.";
 
 /// The screws a hole can be sized for: the metric sizes a household drawer holds.
 pub const SCREWS: [&str; 5] = ["M3", "M4", "M5", "M6", "M8"];
@@ -315,6 +336,10 @@ const NOTHING_TO_DRILL: &str =
 /// What a round-over panel says with no part.
 const NOTHING_TO_ROUND: &str =
     "There is no part to round over yet: draw the outline and make it solid first.";
+
+/// What a bevel panel says with no part.
+const NOTHING_TO_BEVEL: &str =
+    "There is no part to bevel yet: draw the outline and make it solid first.";
 
 /// The circle a drag from `a` (its middle) to `b` (mm on the bench top) draws: its middle
 /// snapped to `step`, and its diameter, twice the snapped distance, never less than two steps.
@@ -337,6 +362,14 @@ pub fn round_default(system: System) -> f64 {
     match system {
         System::Metric => 3.0,
         System::Imperial => 3.175,
+    }
+}
+
+/// The bevel a panel starts with: a few strokes of a block plane, 2 mm, or 1/16 in.
+pub fn bevel_default(system: System) -> f64 {
+    match system {
+        System::Metric => 2.0,
+        System::Imperial => 1.5875,
     }
 }
 
@@ -626,9 +659,10 @@ impl TaskPanel {
         ui.add_space(4.0);
     }
 
-    /// Whether a click on the part picks an edge: a round-over set to "The ones I click".
+    /// Whether a click on the part picks an edge: a round-over or a bevel set to "The ones I
+    /// click".
     pub fn picks_edges(&self) -> bool {
-        self.tool == Tool::Round && self.edges == Edges::Picked && self.top.is_some()
+        self.tool.takes_edges() && self.edges == Edges::Picked && self.top.is_some()
     }
 
     /// A click on `edge`: picks it, or puts it back when it was picked already.
@@ -652,10 +686,29 @@ impl TaskPanel {
         panel
     }
 
-    /// "Round over" with `edges` already picked (the marking menu on an edge or a corner): set to
-    /// "The ones I click", so a click on the part picks more or puts one back.
-    pub fn round_picked(top: Top, system: System, edges: Vec<PickedEdge>) -> Self {
-        let mut panel = Self::round(top, system);
+    /// "Bevel" on the part whose box is `top`: its top edges, 2 mm (1/16 in) back.
+    pub fn bevel(top: Top, system: System) -> Self {
+        let mut panel = Self::with_rows(
+            Tool::Bevel,
+            system,
+            &[(
+                "distance",
+                "How far back from the edge",
+                bevel_default(system),
+            )],
+        );
+        panel.top = Some(top);
+        panel
+    }
+
+    /// "Round over" (`tool` Round) or "Bevel" with `edges` already picked (the marking menu on
+    /// an edge or a corner): set to "The ones I click", so a click on the part picks more or puts
+    /// one back.
+    pub fn on_edges(tool: Tool, top: Top, system: System, edges: Vec<PickedEdge>) -> Self {
+        let mut panel = match tool {
+            Tool::Bevel => Self::bevel(top, system),
+            _ => Self::round(top, system),
+        };
         panel.edges = Edges::Picked;
         panel.picked = edges;
         panel
@@ -787,6 +840,7 @@ impl TaskPanel {
             Tool::Sizes
             | Tool::Hole
             | Tool::Round
+            | Tool::Bevel
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -941,7 +995,7 @@ impl TaskPanel {
                 })
             }
             (Tool::Hole, []) => Err(NOTHING_TO_DRILL.into()),
-            (Tool::Round, [_]) if self.picks_edges() && self.picked.is_empty() => {
+            (Tool::Round | Tool::Bevel, [_]) if self.picks_edges() && self.picked.is_empty() => {
                 Err(NOTHING_PICKED.into())
             }
             (Tool::Round, [radius]) if self.top.is_some() => Ok(Outcome::Round {
@@ -954,6 +1008,16 @@ impl TaskPanel {
                 },
             }),
             (Tool::Round, _) => Err(NOTHING_TO_ROUND.into()),
+            (Tool::Bevel, [distance]) if self.top.is_some() => Ok(Outcome::Bevel {
+                edges: self.edges,
+                distance_mm: *distance,
+                picked: if self.edges == Edges::Picked {
+                    self.picked.clone()
+                } else {
+                    Vec::new()
+                },
+            }),
+            (Tool::Bevel, _) => Err(NOTHING_TO_BEVEL.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1024,7 +1088,7 @@ impl TaskPanel {
         );
         ui.add(egui::Label::new(RichText::new(self.tool.lead()).size(11.0).color(p.muted)).wrap());
         ui.add_space(8.0);
-        if self.tool == Tool::Round && self.top.is_some() {
+        if self.tool.takes_edges() && self.top.is_some() {
             ui.label(
                 RichText::new("Which edges")
                     .size(11.0)
@@ -1146,6 +1210,7 @@ impl TaskPanel {
             let why = match self.tool {
                 Tool::Hole => NOTHING_TO_DRILL,
                 Tool::Round => NOTHING_TO_ROUND,
+                Tool::Bevel => NOTHING_TO_BEVEL,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -1507,15 +1572,20 @@ pub fn paint_preview(
             }
         }
     }
-    if let (
-        Some(top),
+    let treated = match panel.outcome() {
         Ok(Outcome::Round {
             edges,
             radius_mm,
             picked,
-        }),
-    ) = (&panel.top, panel.outcome())
-    {
+        }) => Some((edges, picked, format!("{} round", size(radius_mm)))),
+        Ok(Outcome::Bevel {
+            edges,
+            distance_mm,
+            picked,
+        }) => Some((edges, picked, format!("{} bevel", size(distance_mm)))),
+        _ => None,
+    };
+    if let (Some(top), Some((edges, picked, note))) = (&panel.top, treated) {
         // The edges it takes, heavy, as a pencil line along each one before the bit goes in.
         let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
         let mut first = None;
@@ -1531,7 +1601,6 @@ pub fn paint_preview(
             }
         }
         if let Some(at) = first {
-            let note = format!("{} round", size(radius_mm));
             drafting::leader(painter, p, at, &note, &mut placed);
         }
     }

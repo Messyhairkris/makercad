@@ -133,11 +133,11 @@ pub enum Act {
     Skip(crate::journey::Stage),
     /// Open a modelling tool's task panel (doc 19 S2.4).
     OpenTool(crate::tools::Tool),
-    /// "Round over" with this edge picked (the marking menu on an edge).
-    RoundEdge(crate::design::PickedEdge),
-    /// "Round over" with the edges that meet at this corner picked (mm; the marking menu on a
-    /// corner).
-    RoundCorner((f64, f64, f64)),
+    /// "Round over" or "Bevel" with this edge picked (the marking menu on an edge).
+    OnEdge(crate::tools::Tool, crate::design::PickedEdge),
+    /// "Round over" or "Bevel" with the edges that meet at this corner picked (mm; the marking
+    /// menu on a corner).
+    OnCorner(crate::tools::Tool, (f64, f64, f64)),
     /// Roll the timeline back so only its first n steps are built, or (`None`) play it to the
     /// end (Fusion's history marker).
     RollTo(Option<usize>),
@@ -514,15 +514,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             )),
             "F",
         ),
-        later(
+        on_design(cmd(
             "make.bevel",
             "Bevel",
             "Chamfer",
-            "chamfer angle corner edge",
+            "chamfer angle corner edge slant plane arris take off sharp",
             "Make",
-            "P1",
-            TOOLS_NEXT,
-        ),
+            Act::OpenTool(crate::tools::Tool::Bevel),
+        )),
         later(
             "make.cut",
             "Cut away",

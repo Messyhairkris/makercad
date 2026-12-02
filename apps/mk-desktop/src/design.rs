@@ -921,17 +921,7 @@ impl Design {
         // Not "round": that is a function of the engine's expressions, so no size may take it.
         let radius = free_name(&self.size_names(), "roundover");
         let feature = self.free_feature_name(ROUND_LABEL);
-        let points: Vec<[f64; 3]> = if which == Edges::Picked {
-            picked.iter().map(|e| [e.mid.0, e.mid.1, e.mid.2]).collect()
-        } else {
-            edge_segments(&top, which)
-                .iter()
-                .map(|[a, b]| [(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0])
-                .collect()
-        };
-        if points.is_empty() {
-            return Err("no edges were picked".into());
-        }
+        let points = edge_points(&top, which, picked)?;
         self.run_group(
             ROUND_LABEL,
             &[
@@ -941,6 +931,38 @@ impl Design {
                     serde_json::json!({
                         "body": top.body,
                         "radius": radius,
+                        "edges": points,
+                        "name": feature
+                    }),
+                ),
+            ],
+        )
+    }
+
+    /// "Bevel": takes `which` edges of the newest part off at 45 degrees, `distance_mm` back from
+    /// each edge along both faces (a chamfer, as a block plane or a sanding block leaves), one undo
+    /// step. The distance is a named size ("bevel", then "bevel2").
+    pub fn bevel(
+        &mut self,
+        which: Edges,
+        distance_mm: f64,
+        picked: &[PickedEdge],
+    ) -> Result<(), String> {
+        let top = self
+            .top()
+            .ok_or_else(|| "there is no part to bevel".to_string())?;
+        let distance = free_name(&self.size_names(), "bevel");
+        let feature = self.free_feature_name(BEVEL_LABEL);
+        let points = edge_points(&top, which, picked)?;
+        self.run_group(
+            BEVEL_LABEL,
+            &[
+                size_param(&distance, distance_mm, "Bevel, back from the edge"),
+                (
+                    "solid.chamfer",
+                    serde_json::json!({
+                        "body": top.body,
+                        "distance": distance,
                         "edges": points,
                         "name": feature
                     }),
@@ -2020,6 +2042,26 @@ pub struct Weighed {
 /// The undo step a round-over makes, the same words as its panel's heading.
 pub const ROUND_LABEL: &str = "Round over";
 
+/// What a bevel is called, as an undo step and a panel heading.
+pub const BEVEL_LABEL: &str = "Bevel";
+
+/// The points that name `which` edges of the part whose box is `top` to the kernel (each edge's
+/// middle): the box's edge set, or the edges clicked. None picked is refused.
+fn edge_points(top: &Top, which: Edges, picked: &[PickedEdge]) -> Result<Vec<[f64; 3]>, String> {
+    let points: Vec<[f64; 3]> = if which == Edges::Picked {
+        picked.iter().map(|e| [e.mid.0, e.mid.1, e.mid.2]).collect()
+    } else {
+        edge_segments(top, which)
+            .iter()
+            .map(|[a, b]| [(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0])
+            .collect()
+    };
+    if points.is_empty() {
+        return Err("no edges were picked".into());
+    }
+    Ok(points)
+}
+
 /// Which edges of a part a round-over takes, in a maker's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edges {
@@ -3017,6 +3059,42 @@ mod tests {
             d.round_over(Edges::Picked, 5.0, &[]).is_err(),
             "nothing picked, nothing rounded"
         );
+    }
+
+    /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:
+    /// the top layer 2 mm deep less the prismatoid left (its faces 300 x 200, 298 x 198 halfway
+    /// up and 296 x 196 on top). It is one undo step, "Bevel", sized by "bevel"; one clicked edge
+    /// takes off only that edge's triangle along it.
+    #[test]
+    fn a_bevel_takes_the_edges_off_at_45_degrees() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        let mut d = board();
+        d.bevel(Edges::Top, 2.0, &[]).expect("bevels");
+        let layer = 300.0 * 200.0 * 2.0;
+        let left = 2.0 / 6.0 * (300.0 * 200.0 + 4.0 * 298.0 * 198.0 + 296.0 * 196.0);
+        let taken = board_mm3 - volume(&mut d);
+        assert!(
+            (taken - (layer - left)).abs() < 1.0,
+            "{taken} vs {}",
+            layer - left
+        );
+        assert_eq!(d.undo_label(), Some(BEVEL_LABEL));
+        assert!(d
+            .sizes()
+            .iter()
+            .any(|s| s.name == "bevel" && (s.mm - 2.0).abs() < 1e-9));
+        assert_eq!(d.timeline().last().map(|s| s.what), Some("bevelled"));
+
+        let mut d = board();
+        d.fit_view();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let body = d.top().expect("a part").body;
+        let near = d.on_screen(rect, (0.0, -98.0, 18.0)).expect("seen");
+        let edge = d.edge_at(rect, near, &body).expect("an edge");
+        d.bevel(Edges::Picked, 2.0, &[edge])
+            .expect("bevels one edge");
+        let taken = board_mm3 - volume(&mut d);
+        assert!((taken - 2.0 * 300.0).abs() < 1.0, "{taken}");
     }
 
     /// The timeline rolled back (Fusion's history marker): the board with a hole rolled back to

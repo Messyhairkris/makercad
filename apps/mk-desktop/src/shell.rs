@@ -42,7 +42,7 @@ pub const TIMELINE_H: f32 = 34.0;
 pub const DESIGN_RIBBON: &[(&str, &[Tool])] = &[
     ("Sketch", &[Tool::Outline, Tool::Circle, Tool::Shape]),
     ("Create", &[Tool::Solid, Tool::Hole]),
-    ("Modify", &[Tool::Round, Tool::Sizes]),
+    ("Modify", &[Tool::Round, Tool::Bevel, Tool::Sizes]),
     ("Choose", &[Tool::Material, Tool::Space]),
 ];
 
@@ -448,7 +448,7 @@ pub fn ribbon(
                             continue;
                         };
                         let dim = !m.has_part
-                            && matches!(tool, Tool::Hole | Tool::Round | Tool::Material);
+                            && matches!(tool, Tool::Hole | Tool::Round | Tool::Bevel | Tool::Material);
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(36.0, 30.0), Sense::click());
                         if m.open == Some(*tool) || response.hovered() {
@@ -627,22 +627,24 @@ pub const ON_SPACE: [Act; 7] = [
 ];
 
 /// What the marking menu offers on what is under the pointer (S6.3): on a part's face,
-/// [`ON_PART`]; on empty space, [`ON_SPACE`]; on an edge of the part, that edge rounded over, then
-/// a size, what it is made of, its sizes drawn and the view; on a corner, the edges that meet there
-/// rounded over, then a size, its sizes drawn and the view.
+/// [`ON_PART`]; on empty space, [`ON_SPACE`]; on an edge of the part, that edge rounded over or
+/// bevelled, then a size, what it is made of, its sizes drawn and the view; on a corner, the edges
+/// that meet there rounded over or bevelled, then a size, its sizes drawn and the view.
 pub fn marking_items(under: Under) -> Vec<Act> {
     match under {
         Under::Space => ON_SPACE.to_vec(),
         Under::Face => ON_PART.to_vec(),
         Under::Edge(edge) => vec![
-            Act::RoundEdge(edge),
+            Act::OnEdge(Tool::Round, edge),
+            Act::OnEdge(Tool::Bevel, edge),
             Act::OpenTool(Tool::Sizes),
             Act::OpenTool(Tool::Material),
             Act::ShowSizes,
             Act::FitView,
         ],
         Under::Corner { at, .. } => vec![
-            Act::RoundCorner(at),
+            Act::OnCorner(Tool::Round, at),
+            Act::OnCorner(Tool::Bevel, at),
             Act::OpenTool(Tool::Sizes),
             Act::ShowSizes,
             Act::FitView,
@@ -651,11 +653,14 @@ pub fn marking_items(under: Under) -> Vec<Act> {
 }
 
 /// A marking menu item's name and key: the command search lists, or, for what is done to the edge
-/// or corner under the pointer, its own words (with F, Round over's key).
+/// or corner under the pointer, its own words (with the tool's own key: F for Round over).
 pub fn marking_words(item: Act, commands: &[Command]) -> Option<(&'static str, &'static str)> {
     match item {
-        Act::RoundEdge(_) => Some(("Round this edge", "F")),
-        Act::RoundCorner(_) => Some(("Round the edges that meet here", "F")),
+        Act::OnEdge(Tool::Round, _) => Some(("Round this edge", "F")),
+        Act::OnEdge(Tool::Bevel, _) => Some(("Bevel this edge", "")),
+        Act::OnCorner(Tool::Round, _) => Some(("Round the edges that meet here", "F")),
+        Act::OnCorner(Tool::Bevel, _) => Some(("Bevel the edges that meet here", "")),
+        Act::OnEdge(..) | Act::OnCorner(..) => None,
         _ => commands
             .iter()
             .find(|c| c.act == item)
@@ -1421,6 +1426,7 @@ mod tests {
         DESIGN_RIBBON,
     };
     use crate::design::{PickedEdge, Under};
+    use crate::tools::Tool;
     use mk_units::system::System;
 
     /// The marking menu holds at most eight (S6.3): seven commands at most, each named, and
@@ -1451,8 +1457,10 @@ mod tests {
                 assert_ne!(a, b, "two places give the same set");
             }
         }
-        assert_eq!(sets[2][0], Act::RoundEdge(edge));
-        assert_eq!(sets[3][0], Act::RoundCorner((0.0, 0.0, 18.0)));
+        assert_eq!(sets[2][0], Act::OnEdge(Tool::Round, edge));
+        assert_eq!(sets[2][1], Act::OnEdge(Tool::Bevel, edge));
+        assert_eq!(sets[3][0], Act::OnCorner(Tool::Round, (0.0, 0.0, 18.0)));
+        assert_eq!(sets[3][1], Act::OnCorner(Tool::Bevel, (0.0, 0.0, 18.0)));
         assert_eq!(
             marking_heading(Under::Edge(edge), System::Metric).as_deref(),
             Some("An edge, 300 mm long")
@@ -1491,7 +1499,7 @@ mod tests {
                 seen.push(*tool);
             }
         }
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 10);
     }
 
     /// The marker let go between two steps keeps the steps left of it; past the last, every

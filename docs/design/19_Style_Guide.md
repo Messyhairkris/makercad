@@ -544,7 +544,9 @@ Not built yet, in the order the journey needs them:
    on" offers its top, front, right side, back and left side), and a shape's sides as named
    sizes ("side1", "side2", …, held level and upright where they nearly are, the rest settled
    by SolidCraft's auto-constrain). (Shapes from points, holes that stop short, holes sized for a screw, picking single
-   edges to round, and drawing on a part's top to add onto it or cut a pocket are done.) Each one is opened by a step or by command search, never only from a menu.
+   edges to round, and drawing on a part's top to add onto it or cut a pocket are done. So is
+   "Bevel", 2026-12-02: the same edges as Round over taken off at 45 degrees, how far back from
+   the edge a named size.) Each one is opened by a step or by command search, never only from a menu.
    (The mat is ruled in the project's units now: every quarter inch and bolder every inch in an
    inch project, where a drag snaps.)
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate

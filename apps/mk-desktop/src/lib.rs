@@ -946,6 +946,9 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
+                        tools::Tool::Bevel => {
+                            design.top().map(|top| tools::TaskPanel::bevel(top, system))
+                        }
                         tools::Tool::Space => Some(tools::TaskPanel::space(
                             design.space,
                             design.extent(),
@@ -985,6 +988,7 @@ impl MakerApp {
                             let what = match tool {
                                 tools::Tool::Hole => "A hole goes into a part",
                                 tools::Tool::Material => "Saying what it's made of needs a part",
+                                tools::Tool::Bevel => "Bevelling needs a part",
                                 _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
@@ -1001,18 +1005,18 @@ impl MakerApp {
                     ));
                 }
             }
-            // The marking menu on an edge or a corner: "Round over" with what was under the
-            // pointer picked.
-            Act::RoundEdge(_) | Act::RoundCorner(_) => {
+            // The marking menu on an edge or a corner: "Round over" or "Bevel" with what was under
+            // the pointer picked.
+            Act::OnEdge(tool, _) | Act::OnCorner(tool, _) => {
                 let system = self.units_now().system();
                 if let Some(design) = self.design.as_mut() {
                     if let Some(top) = design.top() {
                         let edges = match act {
-                            Act::RoundEdge(edge) => vec![edge],
-                            Act::RoundCorner(at) => design.edges_meeting(&top.body, at),
+                            Act::OnEdge(_, edge) => vec![edge],
+                            Act::OnCorner(_, at) => design.edges_meeting(&top.body, at),
                             _ => Vec::new(),
                         };
-                        self.task = Some(tools::TaskPanel::round_picked(top, system, edges));
+                        self.task = Some(tools::TaskPanel::on_edges(tool, top, system, edges));
                         self.env = Env::Design;
                         self.screen = Screen::Design;
                     }
@@ -1716,7 +1720,9 @@ impl MakerApp {
                                     outline_drag(design, task, &view)
                                 }
                                 tools::Tool::Hole => hole_click(design, task, &view),
-                                tools::Tool::Round => edge_click(design, task, &view),
+                                tools::Tool::Round | tools::Tool::Bevel => {
+                                    edge_click(design, task, &view)
+                                }
                                 tools::Tool::Shape => corner_click(design, task, &view),
                                 tools::Tool::Solid
                                 | tools::Tool::Sizes
@@ -1949,6 +1955,11 @@ impl MakerApp {
                 radius_mm,
                 picked,
             } => design.round_over(edges, radius_mm, &picked),
+            tools::Outcome::Bevel {
+                edges,
+                distance_mm,
+                picked,
+            } => design.bevel(edges, distance_mm, &picked),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,
