@@ -120,6 +120,8 @@ pub struct Launch {
     pub copies: Option<u32>,
     /// With `frame`: cut with the workshop's saw of this name (`--saw NAME`).
     pub saw: Option<String>,
+    /// Roll the timeline back to keep its first n steps (`--roll N`, for screenshots).
+    pub roll: Option<usize>,
     /// Show the marking menu open on the part's edge, corner or face, or on empty space, as a
     /// right-click there would (`--marking edge|corner|face|space`, for screenshots).
     pub marking: Option<String>,
@@ -466,6 +468,9 @@ impl MakerApp {
                     task.draw_on(app.launch.on);
                 }
             }
+        }
+        if let Some(keep) = app.launch.roll {
+            app.run(Act::RollTo(Some(keep)), 0.0);
         }
         app
     }
@@ -1011,6 +1016,16 @@ impl MakerApp {
                         self.env = Env::Design;
                         self.screen = Screen::Design;
                     }
+                }
+            }
+            // The timeline's marker moved, or played to the end.
+            Act::RollTo(keep) => {
+                if let Some(design) = self.design.as_mut() {
+                    if let Err(e) = design.roll_to(keep) {
+                        self.notice = Some((e, now + 5.0));
+                    }
+                    self.env = Env::Design;
+                    self.screen = Screen::Design;
                 }
             }
             // An open project measures in its own system (D34): the choice is its. With none

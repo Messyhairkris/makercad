@@ -384,14 +384,50 @@ impl Design {
                     K::Shell { .. } => ("hollowed", "make.hollow"),
                     _ => ("a step", "make.box"),
                 };
+                let later = marker.is_some_and(|m| i >= m);
                 TimelineStep {
                     name: f.name.clone(),
                     what,
                     icon,
-                    off: f.suppressed || marker.is_some_and(|m| i >= m),
+                    off: f.suppressed || later,
+                    later,
                 }
             })
             .collect()
+    }
+
+    /// How many of the design's steps are built while the timeline is rolled back (Fusion's
+    /// history marker); `None` when every step is.
+    pub fn rolled_back_to(&self) -> Option<usize> {
+        let doc = &self.session.doc;
+        doc.marker.filter(|&m| m < doc.features.len())
+    }
+
+    /// Rolls the timeline back so only its first `keep` steps are built (`None`: every step,
+    /// "Play to the end"), one undo step ("Roll back", "Roll forward", "Play to the end"). A step
+    /// added while it is rolled back goes in at the marker, before the later ones, and the marker
+    /// moves on past it (the engine's own `timeline.roll_to`). Already there, nothing changes.
+    pub fn roll_to(&mut self, keep: Option<usize>) -> Result<(), String> {
+        let keep = keep.filter(|&k| k < self.session.doc.features.len());
+        let now = self.rolled_back_to();
+        if keep == now {
+            return Ok(());
+        }
+        let label = match (keep, now) {
+            (None, _) => "Play to the end",
+            (Some(k), Some(m)) if k > m => "Roll forward",
+            _ => "Roll back",
+        };
+        let position = keep.map_or(Value::from("end"), Value::from);
+        self.run_group_with(label, |session| {
+            session
+                .execute(
+                    "timeline.roll_to",
+                    &serde_json::json!({ "position": position }),
+                )
+                .map(|_| ())
+                .map_err(|e| format!("timeline.roll_to: {e}"))
+        })
     }
 
     /// The box round everything drawn (mm: least corner, greatest corner), when anything is.
@@ -1798,7 +1834,10 @@ pub struct TimelineStep {
     pub name: String,
     pub what: &'static str,
     pub icon: &'static str,
+    /// Not built now: left out, or rolled back.
     pub off: bool,
+    /// After the timeline's marker: rolled back.
+    pub later: bool,
 }
 
 /// A side of a part to draw on (Fusion's sketch on a face). The part's box gives the face.
@@ -2978,6 +3017,53 @@ mod tests {
             d.round_over(Edges::Picked, 5.0, &[]).is_err(),
             "nothing picked, nothing rounded"
         );
+    }
+
+    /// The timeline rolled back (Fusion's history marker): the board with a hole rolled back to
+    /// before the hole is the board alone, the hole's step rolled back; a round-over added then
+    /// goes in at the marker, before the hole, which stays rolled back; "Play to the end" drills
+    /// the hole again, through the rounded board. Each move is one undo step in maker words.
+    #[test]
+    fn the_timeline_rolls_back_and_plays_to_the_end() {
+        let board_mm3 = 300.0 * 200.0 * 18.0;
+        let hole_mm3 = std::f64::consts::PI * 25.0 * 18.0;
+        // The engine's exact volumes, to a cubic millimetre.
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let mut d = board();
+        d.drill((0.0, 0.0, 18.0), 10.0, None).expect("drills");
+        let n = d.timeline().len();
+        assert_eq!(d.rolled_back_to(), None);
+        assert!(near(volume(&mut d), board_mm3 - hole_mm3));
+
+        d.roll_to(Some(n - 1)).expect("rolls back");
+        assert_eq!(d.rolled_back_to(), Some(n - 1));
+        assert_eq!(d.undo_label(), Some("Roll back"));
+        let steps = d.timeline();
+        assert!(steps[..n - 1].iter().all(|s| !s.off && !s.later));
+        assert!(steps[n - 1].later && steps[n - 1].off, "{:?}", steps[n - 1]);
+        assert!(near(volume(&mut d), board_mm3), "the hole is not drilled");
+
+        d.round_over(Edges::Top, 3.0, &[]).expect("rounds");
+        let steps = d.timeline();
+        assert_eq!(steps.len(), n + 1);
+        assert_eq!(steps[n - 1].what, "rounded over", "in at the marker");
+        assert!(steps[n].later, "the hole is still rolled back");
+        assert_eq!(d.rolled_back_to(), Some(n));
+        let rounded = volume(&mut d);
+        assert!(rounded < board_mm3);
+
+        d.roll_to(None).expect("plays to the end");
+        assert_eq!(d.rolled_back_to(), None);
+        assert_eq!(d.undo_label(), Some("Play to the end"));
+        assert!(near(volume(&mut d), rounded - hole_mm3));
+        d.roll_to(None).expect("already at the end");
+        assert_eq!(d.undo_label(), Some("Play to the end"), "no second step");
+
+        d.undo().expect("undo");
+        assert_eq!(d.rolled_back_to(), Some(n), "undo rolls it back again");
+        d.roll_to(Some(n - 1)).expect("rolls back");
+        d.roll_to(Some(n)).expect("rolls forward");
+        assert_eq!(d.undo_label(), Some("Roll forward"));
     }
 
     /// A right-click finds what it is on (S6.3): near the board's front edge, that edge, 300 mm

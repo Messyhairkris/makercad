@@ -711,25 +711,84 @@ pub fn marking_menu(
     act
 }
 
+/// Where a roll back to keep the first `keep` of `count` steps goes: `None` is the end.
+fn roll_to(keep: usize, count: usize) -> Act {
+    Act::RollTo((keep < count).then_some(keep))
+}
+
+/// The timeline's marker (Fusion's history marker): a bar after the steps that are built, with a
+/// grip at its head, dragged along the steps to roll back or forward.
+fn timeline_marker(ui: &mut Ui, kit: &Kit<'_>) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(10.0, 26.0), Sense::drag());
+    let ink = if response.hovered() || response.dragged() {
+        kit.p.ink
+    } else {
+        kit.p.muted
+    };
+    let x = rect.center().x;
+    ui.painter().line_segment(
+        [
+            egui::pos2(x, rect.top() + 3.0),
+            egui::pos2(x, rect.bottom()),
+        ],
+        Stroke::new(theme::line::EDGE, ink),
+    );
+    ui.painter().rect_filled(
+        Rect::from_center_size(egui::pos2(x, rect.top() + 4.0), vec2(8.0, 6.0)),
+        CornerRadius::same(theme::radius::SMALL),
+        ink,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+        .on_hover_text(
+            "The marker: the steps after it are rolled back. Drag it to roll back or forward.",
+        )
+}
+
 /// The timeline along the canvas's foot (S2.1): the design's steps in order, each its icon, with
 /// its name and what it is on hover; a step left out is dimmed. A click opens "Change a size",
 /// where every answer stays editable (S10.4).
+///
+/// The marker stands after the steps that are built (Fusion's history marker): dragged back along
+/// the steps, it rolls the design back to how it was then, and the steps after it are dimmed;
+/// dragged on, it rolls forward. A step's right-click rolls back or forward to just after it.
+/// While rolled back the strip says so, with "Play to the end".
 pub fn timeline(
     ui: &mut Ui,
     kit: &mut Kit<'_>,
     steps: &[crate::design::TimelineStep],
 ) -> Option<Act> {
     let mut act = None;
+    let count = steps.len();
+    let marker = steps.iter().position(|s| s.later).unwrap_or(count);
     ui.horizontal_centered(|ui| {
         ui.label(RichText::new("TIMELINE").size(11.0).color(kit.p.muted));
         ui.add_space(6.0);
+        if marker < count {
+            ui.label(
+                RichText::new(format!("Rolled back: {marker} of {count} steps"))
+                    .size(11.0)
+                    .color(kit.p.ink),
+            );
+            if ui
+                .add(egui::Button::new(RichText::new("Play to the end").size(13.0)).small())
+                .clicked()
+            {
+                act = Some(Act::RollTo(None));
+            }
+            ui.add_space(6.0);
+        }
         egui::ScrollArea::horizontal()
             .auto_shrink([false, true])
             .stick_to_right(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    let mut centres = Vec::with_capacity(count);
+                    let mut handle = None;
                     for (i, step) in steps.iter().enumerate() {
-                        if i > 0 {
+                        if i == marker {
+                            handle = Some(timeline_marker(ui, kit));
+                        } else if i > 0 {
                             // The steps joined in order, a hairline between each.
                             let (gap, _) = ui.allocate_exact_size(vec2(8.0, 26.0), Sense::hover());
                             ui.painter().line_segment(
@@ -746,21 +805,71 @@ pub fn timeline(
                                 kit.p.chip,
                             );
                         }
+                        centres.push(rect.center().x);
                         let icon = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
                         kit.paint(ui, step.icon, icon, &step.name, step.off);
-                        let off = if step.off { " (left out)" } else { "" };
+                        let off = if step.later {
+                            " (rolled back)"
+                        } else if step.off {
+                            " (left out)"
+                        } else {
+                            ""
+                        };
                         let tip = format!(
-                            "{}: {}{off}. Click to change its sizes.",
+                            "{}: {}{off}. Click to change its sizes; right-click to roll back to it.",
                             step.name, step.what
                         );
-                        if response.on_hover_text(tip).clicked() {
+                        let response = response.on_hover_text(tip);
+                        if response.clicked() {
                             act = Some(Act::OpenTool(Tool::Sizes));
+                        }
+                        // Rolled back or on to just after this step.
+                        response.context_menu(|ui| {
+                            let words = if i < marker {
+                                "Roll back to here"
+                            } else {
+                                "Roll forward to here"
+                            };
+                            if i + 1 != marker && ui.button(words).clicked() {
+                                act = Some(roll_to(i + 1, count));
+                            }
+                            if ui.button("Change its sizes").clicked() {
+                                act = Some(Act::OpenTool(Tool::Sizes));
+                            }
+                        });
+                    }
+                    if marker == count && count > 0 {
+                        handle = Some(timeline_marker(ui, kit));
+                    }
+                    // Dragged: where it would go is drawn under the pointer, and letting go there
+                    // keeps the steps to the left of it.
+                    if let Some(handle) = handle {
+                        let at = handle
+                            .interact_pointer_pos()
+                            .or_else(|| ui.ctx().pointer_latest_pos());
+                        if let (true, Some(at)) = (handle.dragged(), at) {
+                            let strip = ui.min_rect();
+                            ui.painter().line_segment(
+                                [egui::pos2(at.x, strip.top()), egui::pos2(at.x, strip.bottom())],
+                                Stroke::new(theme::line::EDGE, kit.p.ink),
+                            );
+                        }
+                        if let (true, Some(at)) = (handle.drag_stopped(), at) {
+                            let keep = marker_slot(&centres, at.x);
+                            if keep != marker {
+                                act = Some(roll_to(keep, count));
+                            }
                         }
                     }
                 });
             });
     });
     act
+}
+
+/// Where the marker let go at `x` stands: after every step whose middle is left of it.
+pub fn marker_slot(centres: &[f32], x: f32) -> usize {
+    centres.iter().filter(|&&c| c < x).count()
 }
 
 /// The environment tabs, and the "+ environment" menu of the others.
@@ -1307,7 +1416,10 @@ pub fn title_block(ui: &Ui, kit: &Kit<'_>, canvas: Rect, m: &TitleModel<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{date_from_days, marking_heading, marking_items, marking_words, DESIGN_RIBBON};
+    use super::{
+        date_from_days, marker_slot, marking_heading, marking_items, marking_words, roll_to,
+        DESIGN_RIBBON,
+    };
     use crate::design::{PickedEdge, Under};
     use mk_units::system::System;
 
@@ -1380,6 +1492,22 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 9);
+    }
+
+    /// The marker let go between two steps keeps the steps left of it; past the last, every
+    /// step (the end); before the first, none. A step's "roll back to here" keeps it.
+    #[test]
+    fn the_marker_keeps_the_steps_left_of_it() {
+        let centres = [14.0, 50.0, 86.0];
+        assert_eq!(marker_slot(&centres, 60.0), 2);
+        assert_eq!(marker_slot(&centres, 5.0), 0);
+        assert_eq!(marker_slot(&centres, 200.0), 3);
+        assert_eq!(roll_to(2, 3), Act::RollTo(Some(2)));
+        assert_eq!(
+            roll_to(3, 3),
+            Act::RollTo(None),
+            "after the last is the end"
+        );
     }
 
     #[test]

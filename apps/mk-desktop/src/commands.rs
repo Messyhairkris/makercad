@@ -138,6 +138,9 @@ pub enum Act {
     /// "Round over" with the edges that meet at this corner picked (mm; the marking menu on a
     /// corner).
     RoundCorner((f64, f64, f64)),
+    /// Roll the timeline back so only its first n steps are built, or (`None`) play it to the
+    /// end (Fusion's history marker).
+    RollTo(Option<usize>),
     /// Not built yet.
     Later(Later),
 }
