@@ -28,6 +28,7 @@ pub mod quest_screen;
 pub mod sancho;
 pub mod scale_figure;
 pub mod shell;
+pub mod space;
 pub mod stage;
 pub mod stock_cut;
 pub mod theme;
@@ -697,6 +698,13 @@ impl MakerApp {
                 put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }
         }
+        // Where it goes: kept while one is said, and taken out when it has no fixed space.
+        if let (Some(design), Some(project)) = (self.design.as_ref(), self.project.as_mut()) {
+            match design.space {
+                Some(s) => put_entry(project, space::SPACE_ENTRY, space::space_json(&s)),
+                None => project.others.retain(|(n, _)| n != space::SPACE_ENTRY),
+            }
+        }
         let Some(project) = self.project.as_ref() else {
             return "Not saved.".into();
         };
@@ -726,6 +734,12 @@ impl MakerApp {
         match design::Design::from_design_bytes(&name, &loaded.design) {
             Ok(mut d) => {
                 d.about = Some(loaded.project.intent.goal.clone());
+                d.space = loaded
+                    .project
+                    .others
+                    .iter()
+                    .find(|(n, _)| n == space::SPACE_ENTRY)
+                    .and_then(|(_, bytes)| space::read_space(bytes));
                 self.design = Some(d);
                 self.project = Some(loaded.project);
                 self.screen = Screen::Design;
@@ -828,6 +842,9 @@ impl MakerApp {
                 } else if stage == journey::Stage::Intent {
                     // Asked over the canvas (S10.1), done, skipped or not yet.
                     self.run(Act::OpenTool(tools::Tool::Intent), now);
+                } else if stage == journey::Stage::Space {
+                    // Asked over the canvas: the space is drawn round the part.
+                    self.run(Act::OpenTool(tools::Tool::Space), now);
                 } else if stage == journey::Stage::Material && has_part {
                     self.run(Act::OpenTool(tools::Tool::Material), now);
                 } else if let Some(env) = stage.place() {
@@ -847,6 +864,11 @@ impl MakerApp {
                         tools::Tool::Round => {
                             design.top().map(|top| tools::TaskPanel::round(top, system))
                         }
+                        tools::Tool::Space => Some(tools::TaskPanel::space(
+                            design.space,
+                            design.extent(),
+                            system,
+                        )),
                         tools::Tool::Material => design.top().map(|top| {
                             let weighed = design.weigh();
                             tools::TaskPanel::material(
@@ -1528,11 +1550,29 @@ impl MakerApp {
                                 tools::Tool::Solid
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
-                                | tools::Tool::Material => {}
+                                | tools::Tool::Material
+                                | tools::Tool::Space => {}
                             }
                             tools::paint_preview(&ui.painter_at(view.rect), task, &p, |q| {
                                 design.on_screen(view.rect, q)
                             });
+                        }
+                        // The space it goes in, faint, whenever its own panel is not open.
+                        let asking = self
+                            .task
+                            .as_ref()
+                            .is_some_and(|t| t.tool == tools::Tool::Space);
+                        if let (Some(space), false) = (design.space, asking) {
+                            let to_screen = |q| design.on_screen(view.rect, q);
+                            tools::paint_space(
+                                &ui.painter_at(view.rect),
+                                &space,
+                                design.extent(),
+                                &p,
+                                system,
+                                &to_screen,
+                                false,
+                            );
                         }
                         if let Some(dir) = view_cube::show(ui, design.camera(), view.rect, &p) {
                             design.look_toward(view_cube::vector(dir));
@@ -1681,6 +1721,15 @@ impl MakerApp {
             tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, &plane),
             // What it's made of: the look and the weight change at once (S10.9, doc 20).
             tools::Outcome::Material { kind } => design.make_of(kind),
+            // Where it goes: the box on the stage and the fit change at once; one undo step.
+            tools::Outcome::Space(after) => {
+                let before = design.space;
+                if before != after {
+                    design.answered(design::Answer::Space { before, after });
+                    design.space = after;
+                }
+                Ok(())
+            }
             // What it is for: the title block changes at once (S10.9); the project keeps it. A
             // changed answer is one undo step (S10.13).
             tools::Outcome::Intent { name, goal } => {
@@ -1730,6 +1779,11 @@ impl MakerApp {
         match answer {
             design::Answer::Intent { before, after } => {
                 self.say_intent(if undo { before } else { after }.clone());
+            }
+            design::Answer::Space { before, after } => {
+                if let Some(design) = self.design.as_mut() {
+                    design.space = if undo { *before } else { *after };
+                }
             }
             design::Answer::Skip(stage) => {
                 let what = if undo {
@@ -2040,6 +2094,13 @@ impl eframe::App for MakerApp {
                 .filter(|_| design_open)
                 .map(|c| c.plan.meter(&c.sources).join(" \u{b7} "))
                 .filter(|m| !m.is_empty());
+            // Where it goes, said in a few words while a space is.
+            let fit = self.design.as_ref().filter(|_| design_open).and_then(|d| {
+                let space = d.space?;
+                let (lo, hi) = d.extent()?;
+                let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+                Some(space::fit_short(&space::fit(size, &space)))
+            });
             let status = shell::StatusModel {
                 units: self.units_now(),
                 document: self.project.is_some(),
@@ -2048,6 +2109,7 @@ impl eframe::App for MakerApp {
                 details: &details,
                 design: design_open,
                 meter: meter.as_deref(),
+                fit: fit.as_deref(),
             };
             let mut kit = shell::Kit::new(self.look, &mut self.icons);
             egui::Panel::bottom("status")

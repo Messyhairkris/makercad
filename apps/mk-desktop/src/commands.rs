@@ -332,6 +332,15 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Design",
             Act::OpenTool(crate::tools::Tool::Material),
         )),
+        on_design(cmd(
+            "space.fit",
+            "Where it goes",
+            "Space",
+            "where it goes fits fit space alcove shelf room wall nook gap measure check size \
+             too big will it fit",
+            "Design",
+            Act::OpenTool(crate::tools::Tool::Space),
+        )),
         cmd(
             "app.intent",
             "Finish the project",

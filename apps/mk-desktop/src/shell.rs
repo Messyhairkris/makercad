@@ -1016,6 +1016,8 @@ pub struct StatusModel<'a> {
     pub design: bool,
     /// The material meter's words, once the parts have stock (doc 08 §8.2).
     pub meter: Option<&'a str>,
+    /// Whether it fits the space it goes in ("fits the space"), when one was said.
+    pub fit: Option<&'a str>,
 }
 
 /// The status bar: the material meter (P3), then units, Sancho's height and the graphics backend.
@@ -1056,6 +1058,20 @@ pub fn status_bar(ui: &mut Ui, kit: &mut Kit<'_>, m: &StatusModel<'_>) -> Option
                         .size(11.0)
                         .color(kit.p.muted),
                     );
+                }
+            }
+            // Where it goes: a fact on the bar, said in words (D32: never through Sancho).
+            if let Some(fit) = m.fit {
+                ui.separator();
+                if ui
+                    .add(
+                        egui::Label::new(RichText::new(fit).size(11.0).color(kit.p.ink))
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text("Where it goes: change the space")
+                    .clicked()
+                {
+                    act = Some(Act::OpenTool(crate::tools::Tool::Space));
                 }
             }
         } else {

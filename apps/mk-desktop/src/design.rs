@@ -114,12 +114,14 @@ pub struct Design {
     answers: Vec<Given>,
     /// Answers Undo took back, for Redo, the last taken back last.
     answers_undone: Vec<Given>,
+    /// The space it has to fit in, when one was said ("Where it fits").
+    pub space: Option<crate::space::Space>,
 }
 
 /// An answer the journey takes outside SolidCraft's engine that Undo covers all the same (doc 19
 /// S10.13: every answer is one undo step), taken back and put back in turn with the engine's own
 /// steps. The app does the putting back ([`Design::undo`] hands it the answer).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// What it is called and what it is for (the design's name and its one line), before the
     /// answer and after it.
@@ -129,6 +131,11 @@ pub enum Answer {
     },
     /// A stage skipped (S5.4).
     Skip(crate::journey::Stage),
+    /// The space it has to fit in, before and after (`None`: no fixed space).
+    Space {
+        before: Option<crate::space::Space>,
+        after: Option<crate::space::Space>,
+    },
 }
 
 impl Answer {
@@ -137,6 +144,7 @@ impl Answer {
         match self {
             Answer::Intent { .. } => crate::journey::Stage::Intent.shown().to_string(),
             Answer::Skip(stage) => format!("Skip \u{201c}{}\u{201d}", stage.shown()),
+            Answer::Space { .. } => crate::space::HEADING.to_string(),
         }
     }
 }
@@ -247,6 +255,7 @@ impl Design {
             mat: mk_units::system::System::Metric,
             answers: Vec::new(),
             answers_undone: Vec::new(),
+            space: None,
         };
         design.home_view();
         Ok(design)
@@ -349,6 +358,11 @@ impl Design {
         let part = self.session.history_part();
         self.session.redo.retain(|step| step.part != part);
         self.edits = next_edit();
+    }
+
+    /// The box round everything drawn (mm: least corner, greatest corner), when anything is.
+    pub fn extent(&self) -> Option<([f64; 3], [f64; 3])> {
+        design_box(&self.session).map(|(lo, hi)| ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]))
     }
 
     /// Where the engine's history stands (see [`Mark`]).

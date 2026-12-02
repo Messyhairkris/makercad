@@ -550,9 +550,10 @@ Not built yet, in the order the journey needs them:
 2. **The Quest moved over the canvas** (S10.1, S10.2, S10.4, S10.6): today it is still a separate
    screen of nine questions; it should become the task panel and the strip, each question asked
    at its moment with a default that Enter accepts. *Asked at their moment so far*: what it is
-   for (the first task panel), the budget and how many to make (Stock & Cut, where the cost and
-   the cuts show the answer at once). Still on the old screen: where it fits, tools, materials,
-   the date, inspiration and what goes in the box.
+   for (the first task panel), where it goes (a task panel; the space drawn round the part and
+   the fit said at once), the budget and how many to make (Stock & Cut, where the cost and the
+   cuts show the answer at once). Still on the old screen: tools, materials, the date,
+   inspiration and what goes in the box.
 3. Skipping a step recorded in the project log (S5.4, S10.11) and undo covering answers (S10.13).
    *Skipping is built (2026-12-01)*: "Skip this step" on the strip, a line in `log/steps.jsonl`,
    the rail's dash, and the cost said once. Undo already covers the modelling and material

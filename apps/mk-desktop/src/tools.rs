@@ -22,6 +22,7 @@ use crate::hatch;
 use crate::materials::{self, Kind};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
+use crate::space::{self, Space};
 use crate::theme::{self, Palette};
 
 /// The largest size a tool takes, in millimetres (a 10 m room is the biggest thing MakerCAD
@@ -50,6 +51,8 @@ pub enum Tool {
     Intent,
     /// What the part is made of (doc 20): a kind from the starter catalogue.
     Material,
+    /// The space it has to fit in (the journey's second stage, asked over the canvas).
+    Space,
 }
 
 /// The goal Enter keeps when nothing was typed (S10.4: every question has a default).
@@ -68,6 +71,7 @@ impl Tool {
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
             Tool::Material => crate::design::MATERIAL_LABEL,
+            Tool::Space => space::HEADING,
         }
     }
 
@@ -81,6 +85,7 @@ impl Tool {
             Tool::Round => "Round it",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
+            Tool::Space => "Keep it",
         }
     }
 
@@ -124,6 +129,10 @@ impl Tool {
                 "Pick what the part is cut or printed from. Its look and its weight follow at \
                  once, and the cut list and the checks will use it."
             }
+            Tool::Space => {
+                "The space it has to go in: an alcove, a shelf, a spot on the bench. Measure it; \
+                 it is drawn round the part, and you see at once whether the part fits."
+            }
         }
     }
 }
@@ -166,6 +175,8 @@ pub enum Outcome {
     Intent { name: String, goal: String },
     /// The part is made of this kind (doc 20).
     Material { kind: &'static Kind },
+    /// It has to fit in this space; `None`: it has no fixed space.
+    Space(Option<Space>),
     /// Close the panel; nothing changes.
     Cancel,
 }
@@ -212,6 +223,9 @@ pub struct TaskPanel {
     pub hover: Option<PickedEdge>,
     /// The side of the part an outline, circle or shape is drawn on; `None`: the bench.
     pub on: Option<Side>,
+    /// "Where it goes": the box round everything drawn (mm: least and greatest corner), which
+    /// the space is checked against and drawn round.
+    pub extent: Option<([f64; 3], [f64; 3])>,
     /// What "Make it solid" makes of the outline.
     pub pull: Pull,
     /// "Shape from points": the corners clicked so far (mm), in order.
@@ -399,6 +413,7 @@ impl TaskPanel {
             picked: Vec::new(),
             hover: None,
             on: None,
+            extent: None,
             pull: Pull::NewPart,
             corners: Vec::new(),
             next: None,
@@ -766,6 +781,37 @@ impl TaskPanel {
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
+            Tool::Space => Self::space(None, None, system),
+        }
+    }
+
+    /// "Where it goes": the space said before, else one with room round the part (or a
+    /// shelf's alcove), to check the design against (`extent`: the box round it).
+    pub fn space(
+        current: Option<Space>,
+        extent: Option<([f64; 3], [f64; 3])>,
+        system: System,
+    ) -> Self {
+        let size = extent.map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+        let s = current.unwrap_or_else(|| space::default_for(size, grid_mm(system), system));
+        let mut panel = Self::with_rows(
+            Tool::Space,
+            system,
+            &[
+                ("space_width", "Width of the space (left to right)", s.width),
+                ("space_depth", "Depth of the space (front to back)", s.depth),
+                ("space_height", "Height of the space", s.height),
+            ],
+        );
+        panel.extent = extent;
+        panel
+    }
+
+    /// The space the panel says now, when its boxes read.
+    pub fn space_preview(&self) -> Option<Space> {
+        match self.outcome() {
+            Ok(Outcome::Space(s)) => s,
+            _ => None,
         }
     }
 
@@ -818,6 +864,11 @@ impl TaskPanel {
                 diameter_mm: *across,
             }),
             (Tool::Solid, [h]) => Ok(Outcome::Solid { height_mm: *h }),
+            (Tool::Space, [w, d, h]) => Ok(Outcome::Space(Some(Space {
+                width: *w,
+                depth: *d,
+                height: *h,
+            }))),
             (Tool::Shape, []) if self.corners.len() >= 3 => Ok(Outcome::Shape {
                 corners: self.corners.clone(),
             }),
@@ -1048,6 +1099,23 @@ impl TaskPanel {
             );
             ui.add_space(4.0);
         }
+        if self.tool == Tool::Space {
+            let size = self
+                .extent
+                .map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+            let said = match (size, self.space_preview()) {
+                (Some(size), Some(s)) => space::fit_words(&space::fit(size, &s), self.system),
+                (None, _) => "Nothing is drawn yet: the space is kept for when it is.".into(),
+                (_, None) => String::new(),
+            };
+            if !said.is_empty() {
+                ui.label(RichText::new(said).size(13.0).color(p.ink));
+            }
+            if ui.add(plain_button(p, "It has no fixed space")).clicked() {
+                out = Some(Outcome::Space(None));
+            }
+            ui.add_space(4.0);
+        }
         if self.tool == Tool::Shape {
             let said = match self.corners.len() {
                 0 => "No corners yet: click the first one on the grid.".to_string(),
@@ -1123,6 +1191,88 @@ pub fn frame(p: &Palette) -> Frame {
 
 /// The panel's width.
 pub const WIDTH: f32 = 300.0;
+
+/// Where the space stands: round the middle of what is drawn, on what that stands on; at the
+/// origin on the bench when nothing is drawn.
+pub fn space_place(extent: Option<([f64; 3], [f64; 3])>) -> ((f64, f64), f64) {
+    match extent {
+        Some((lo, hi)) => (((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0), lo[2]),
+        None => ((0.0, 0.0), 0.0),
+    }
+}
+
+/// The space it has to fit in, as a dashed box round the part (S10.3: the answer shows): in ink
+/// with its three sizes drawn as dimensions in `system` while its panel is `open`, faint and bare
+/// after. Nothing is drawn while a corner it needs is out of sight.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_space(
+    painter: &egui::Painter,
+    space: &Space,
+    extent: Option<([f64; 3], [f64; 3])>,
+    p: &Palette,
+    system: System,
+    to_screen: &dyn Fn((f64, f64, f64)) -> Option<egui::Pos2>,
+    open: bool,
+) {
+    let (centre, floor) = space_place(extent);
+    let edges = space::box_edges(space, centre, floor);
+    let Some(shown) = edges
+        .iter()
+        .map(|[a, b]| Some([to_screen(*a)?, to_screen(*b)?]))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let stroke = if open {
+        Stroke::new(theme::line::EDGE, p.ink)
+    } else {
+        Stroke::new(theme::line::HAIR, p.muted)
+    };
+    for [a, b] in shown {
+        painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 6.0, 4.0));
+    }
+    if !open {
+        return;
+    }
+    // Its width along the front, its depth along the right, its height up the front right
+    // corner, each stood off the box with its extension lines along the box's own sides.
+    let way = |q: (f64, f64, f64), d: (f64, f64, f64)| -> Option<egui::Vec2> {
+        let a = to_screen(q)?;
+        let b = to_screen((q.0 + d.0, q.1 + d.1, q.2 + d.2))?;
+        let v = b - a;
+        if v.length() > 1e-3 {
+            Some(v.normalized())
+        } else {
+            None
+        }
+    };
+    let (hw, hd) = (space.width / 2.0, space.depth / 2.0);
+    let (x0, x1, y0, y1) = (centre.0 - hw, centre.0 + hw, centre.1 - hd, centre.1 + hd);
+    let (z0, z1) = (floor, floor + space.height);
+    let mut placed = Vec::new();
+    let sides = [
+        ((x0, y0, z0), (x1, y0, z0), (0.0, -10.0, 0.0), space.width),
+        ((x1, y0, z0), (x1, y1, z0), (10.0, 0.0, 0.0), space.depth),
+        ((x1, y0, z0), (x1, y0, z1), (10.0, 0.0, 0.0), space.height),
+    ];
+    for (a, b, out, mm) in sides {
+        let (Some(sa), Some(sb)) = (to_screen(a), to_screen(b)) else {
+            continue;
+        };
+        let square = drafting::outward(sa, sb, sa + (sb - sa) / 2.0 - egui::vec2(1.0, 1.0));
+        let ends = (way(a, out).unwrap_or(square), way(b, out).unwrap_or(square));
+        let words = system::show(mm, system);
+        drafting::dimension(
+            painter,
+            p,
+            (sa, sb),
+            ends,
+            drafting::OFF,
+            &words,
+            &mut placed,
+        );
+    }
+}
 
 /// Paints what `panel` would make, before it is made (S10.3: an answer has a visible consequence
 /// at once), in dashed ink, its sizes drawn as dimensions (S3.14) in the project's system:
@@ -1312,6 +1462,17 @@ pub fn paint_preview(
             let note = format!("{} hole", size(diameter));
             drafting::leader(painter, p, rim, &note, &mut placed);
         }
+    }
+    if let (Tool::Space, Some(space)) = (panel.tool, panel.space_preview()) {
+        paint_space(
+            painter,
+            &space,
+            panel.extent,
+            p,
+            panel.system,
+            &to_screen,
+            true,
+        );
     }
     // The edge under the pointer, which a click would pick: a plain line, lighter than a pick.
     if panel.picks_edges() {
@@ -1621,6 +1782,48 @@ mod tests {
         assert_eq!(s.pull, Pull::AddOn, "an outline on the part adds onto it");
         let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(None, false);
         assert!(!s.offers_part(), "no part, nothing to offer");
+    }
+
+    /// "Where it goes": a space with room round the part to start, read back as typed, refused
+    /// when a size is nothing; a space said before opens as it was.
+    #[test]
+    fn where_it_goes_starts_with_room_round_the_part() {
+        let extent = Some(([-150.0, -100.0, 0.0], [150.0, 100.0, 18.0]));
+        let mut s = TaskPanel::space(None, extent, System::Metric);
+        let roomy = Space {
+            width: 350.0,
+            depth: 250.0,
+            height: 50.0,
+        };
+        assert_eq!(s.space_preview(), Some(roomy));
+        s.rows[0].text = "320 mm".into();
+        assert_eq!(
+            s.outcome(),
+            Ok(Outcome::Space(Some(Space {
+                width: 320.0,
+                ..roomy
+            })))
+        );
+        s.rows[2].text = "0".into();
+        let refused = s.outcome().unwrap_err();
+        assert!(refused.contains("height of the space is zero"), "{refused}");
+        let kept = Space {
+            width: 600.0,
+            depth: 300.0,
+            height: 400.0,
+        };
+        let again = TaskPanel::space(Some(kept), extent, System::Metric);
+        assert_eq!(again.space_preview(), Some(kept));
+        assert_eq!(space_place(extent), ((0.0, 0.0), 0.0));
+        assert_eq!(Tool::Space.heading(), "Where it goes");
+        assert_eq!(
+            crate::design::Answer::Space {
+                before: None,
+                after: Some(kept)
+            }
+            .label(),
+            "Where it goes"
+        );
     }
 
     /// Drawing on a side of the part: the outline starts again from the middle of that side, a
