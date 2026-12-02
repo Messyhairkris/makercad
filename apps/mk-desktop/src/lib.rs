@@ -1714,6 +1714,9 @@ impl MakerApp {
                     if let Some(design) = self.design.as_mut() {
                         design.set_mat(system);
                         let view = design.show(ui, render_state.as_ref(), &p, drawing);
+                        // Every mark drawn over the model from here gets a halo (drafting.rs), so it
+                        // reads on a pale part and a dark stage in every look.
+                        let marks = drafting::next_mark(ui.ctx(), ui.layer_id());
                         if let Some(task) = self.task.as_mut() {
                             match task.tool {
                                 tools::Tool::Outline | tools::Tool::Circle => {
@@ -1815,6 +1818,7 @@ impl MakerApp {
                                 false,
                             );
                         }
+                        drafting::halo_since(ui.ctx(), ui.layer_id(), marks, p.panel);
                         if let Some(dir) = view_cube::show(ui, design.camera(), view.rect, &p) {
                             design.look_toward(view_cube::vector(dir));
                         }

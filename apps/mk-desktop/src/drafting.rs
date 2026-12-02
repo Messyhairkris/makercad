@@ -10,8 +10,17 @@
 //! lines along the part's own sides, as in a pictorial drawing, and stands the same distance off
 //! the part however far away it is. Numbers read across the screen, never turned with their line
 //! (the unidirectional dimensioning of ASME drawings).
+//!
+//! Every mark over the model has a **halo** ([`halo_since`]): the same line a little wider in the
+//! surface colour, under all the marks. The model is drawn the same in every look while the ink
+//! is dark in a light look and light on Night Workshop, so a plain line could vanish into a pale
+//! part or a dark stage; with its halo it reads on both. Numbers and notes have their own backing.
 
-use egui::{vec2, CornerRadius, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use egui::epaint::{ClippedShape, PathStroke};
+use egui::layers::ShapeIdx;
+use egui::{
+    vec2, Color32, Context, CornerRadius, FontId, LayerId, Painter, Pos2, Rect, Shape, Stroke, Vec2,
+};
 
 use crate::theme::{self, Palette};
 
@@ -202,6 +211,64 @@ pub fn leader(
     true
 }
 
+/// How far a mark's halo reaches past it on each side (points).
+pub const HALO: f32 = 1.5;
+
+/// The halo under `shape` in `colour`: a line or an outline [`HALO`] wider each side, a filled
+/// mark (an arrowhead, a dot) grown by [`HALO`] all round. A backing, text or a picture has none.
+pub fn halo_of(shape: &Shape, colour: Color32) -> Shape {
+    match shape {
+        Shape::LineSegment { points, stroke } => Shape::LineSegment {
+            points: *points,
+            stroke: Stroke::new(stroke.width + 2.0 * HALO, colour),
+        },
+        Shape::Path(path) => {
+            let mut halo = path.clone();
+            halo.stroke = PathStroke::new(path.stroke.width + 2.0 * HALO, colour);
+            if path.fill != Color32::TRANSPARENT {
+                halo.fill = colour;
+            }
+            Shape::Path(halo)
+        }
+        Shape::Circle(circle) => {
+            let mut halo = *circle;
+            halo.stroke = Stroke::new(circle.stroke.width + 2.0 * HALO, colour);
+            if circle.fill != Color32::TRANSPARENT {
+                halo.radius += HALO;
+                halo.fill = colour;
+            }
+            Shape::Circle(halo)
+        }
+        Shape::Vec(shapes) => Shape::Vec(shapes.iter().map(|s| halo_of(s, colour)).collect()),
+        _ => Shape::Noop,
+    }
+}
+
+/// Gives every mark painted on `layer` from `from` on a halo ([`halo_of`]) in `colour`: each
+/// mark's place takes its halo, and the marks are painted again after them in the same order, so
+/// every halo lies under every mark.
+pub fn halo_since(ctx: &Context, layer: LayerId, from: ShapeIdx, colour: Color32) {
+    ctx.graphics_mut(|layers| {
+        let list = layers.entry(layer);
+        let marks: Vec<ClippedShape> = list.all_entries().skip(from.0).cloned().collect();
+        for (i, mark) in marks.iter().enumerate() {
+            list.set(
+                ShapeIdx(from.0 + i),
+                mark.clip_rect,
+                halo_of(&mark.shape, colour),
+            );
+        }
+        for mark in marks {
+            list.add(mark.clip_rect, mark.shape);
+        }
+    });
+}
+
+/// Where the next mark on `layer` goes: what [`halo_since`] starts from.
+pub fn next_mark(ctx: &Context, layer: LayerId) -> ShapeIdx {
+    ctx.graphics_mut(|layers| layers.entry(layer).next_idx())
+}
+
 /// The face numbers in a drawing are set in (S3.8: a dimension is data, not prose).
 fn mono() -> FontId {
     FontId::monospace(theme::size::LABEL)
@@ -225,6 +292,74 @@ mod tests {
 
     fn near(a: Pos2, b: Pos2) -> bool {
         (a - b).length() < 1e-4
+    }
+
+    /// A line's halo is the line wider in the halo colour; a filled arrowhead's is the arrowhead
+    /// grown; text and a backing have none.
+    #[test]
+    fn a_mark_has_a_halo_and_a_backing_has_none() {
+        let p = theme::Look::Daydream.palette();
+        let (ink, halo) = (p.ink, p.panel);
+        let hair = theme::line::HAIR;
+        let line = Shape::line_segment([pos2(0.0, 0.0), pos2(10.0, 0.0)], Stroke::new(hair, ink));
+        let Shape::LineSegment { stroke, .. } = halo_of(&line, halo) else {
+            panic!("not a line");
+        };
+        assert_eq!(stroke, Stroke::new(hair + 2.0 * HALO, halo));
+        let arrow = Shape::convex_polygon(
+            vec![pos2(0.0, 0.0), pos2(9.0, 1.5), pos2(9.0, -1.5)],
+            ink,
+            Stroke::NONE,
+        );
+        let Shape::Path(grown) = halo_of(&arrow, halo) else {
+            panic!("not a path");
+        };
+        assert_eq!(grown.fill, halo);
+        assert_eq!(grown.stroke.width, 2.0 * HALO);
+        let backing = Shape::rect_filled(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(4.0, 4.0)),
+            CornerRadius::ZERO,
+            halo,
+        );
+        assert!(matches!(halo_of(&backing, halo), Shape::Noop));
+    }
+
+    /// Two marks painted after the start get halos, and every halo comes before every mark; what
+    /// was painted before the start is left as it was.
+    #[test]
+    fn halos_go_under_every_mark_painted_since() {
+        let ctx = Context::default();
+        let p = theme::Look::Daydream.palette();
+        let (ink, halo) = (p.ink, p.panel);
+        let (hair, edge, heavy) = (theme::line::HAIR, theme::line::EDGE, theme::line::STRUCTURE);
+        let before = Stroke::new(heavy, p.muted);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter();
+            painter.line_segment([pos2(0.0, 50.0), pos2(9.0, 50.0)], before);
+            let from = next_mark(ui.ctx(), ui.layer_id());
+            painter.line_segment([pos2(0.0, 0.0), pos2(9.0, 0.0)], Stroke::new(hair, ink));
+            painter.line_segment([pos2(0.0, 9.0), pos2(9.0, 9.0)], Stroke::new(edge, ink));
+            halo_since(ui.ctx(), ui.layer_id(), from, halo);
+        });
+        let lines: Vec<Stroke> = output
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::LineSegment { stroke, .. } => Some(*stroke),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            lines,
+            [
+                before,
+                Stroke::new(hair + 2.0 * HALO, halo),
+                Stroke::new(edge + 2.0 * HALO, halo),
+                Stroke::new(hair, ink),
+                Stroke::new(edge, ink),
+            ]
+        );
     }
 
     #[test]
