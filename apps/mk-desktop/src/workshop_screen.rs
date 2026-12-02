@@ -237,6 +237,8 @@ pub struct WorkshopEdit {
     pub pending_photo: Option<String>,
     /// "Kept at" as it is being typed, per line.
     pub places: HashMap<i64, String>,
+    /// "Price each" as it is being typed, per line.
+    pub prices: HashMap<i64, String>,
     /// Thumbnails shown so far, by file name (None: it could not be read).
     thumbs: HashMap<String, Option<egui::TextureHandle>>,
 }
@@ -273,6 +275,7 @@ impl WorkshopEdit {
             photo_path: String::new(),
             pending_photo: None,
             places: HashMap::new(),
+            prices: HashMap::new(),
             thumbs: HashMap::new(),
         };
         edit.reload()?;
@@ -287,6 +290,11 @@ impl WorkshopEdit {
             .materials
             .iter()
             .map(|m| (m.id, m.place.clone()))
+            .collect();
+        self.prices = self
+            .materials
+            .iter()
+            .map(|m| (m.id, price_words(m)))
             .collect();
         if self
             .photo_for
@@ -488,6 +496,37 @@ impl WorkshopEdit {
         }
     }
 
+    /// Keeps what one of a stock line cost, as typed in its box ("$3.40"), dated today. The same
+    /// price again is not a new one; words that are not a price are said so and not kept.
+    pub fn keep_price(&mut self, id: i64) {
+        let Some(typed) = self.prices.get(&id).map(|p| p.trim().to_string()) else {
+            return;
+        };
+        let Some(now) = self.materials.iter().find(|m| m.id == id).map(price_words) else {
+            return;
+        };
+        if typed == now || typed.is_empty() {
+            self.prices.insert(id, now);
+            return;
+        }
+        let Some(price) = crate::money::read(&typed) else {
+            self.said(format!(
+                "\u{201c}{typed}\u{201d} is not a price: write it like $3.40 or 3,40 \u{20ac}."
+            ));
+            self.prices.insert(id, now);
+            return;
+        };
+        let today = crate::shell::today();
+        match self
+            .library
+            .add_price(id, price.amount, &price.currency, "", &today)
+            .and_then(|_| self.reload())
+        {
+            Ok(()) => self.said(format!("Price kept: {} each.", price.words())),
+            Err(e) => self.failed(e),
+        }
+    }
+
     /// Watches a stock line: running low at `low_at` or fewer (0 stops watching it).
     pub fn set_low_at(&mut self, id: i64, low_at: u32) {
         let low = (low_at > 0).then_some(low_at);
@@ -682,6 +721,13 @@ impl WorkshopEdit {
 pub fn counts(path: &std::path::Path) -> Option<(usize, usize)> {
     let library = Library::open(path).ok()?;
     Some((library.tools().ok()?.len(), library.materials().ok()?.len()))
+}
+
+/// The last price of a stock line as it would be typed ("$3.40"), or "" when it has none.
+pub fn price_words(m: &Material) -> String {
+    m.last_price()
+        .map(|p| crate::money::say(p.each, &p.currency))
+        .unwrap_or_default()
 }
 
 /// The volume of one piece of a stock line (mm³), when its size is known: a board's section times
@@ -1404,6 +1450,7 @@ fn materials_step(ui: &mut Ui, edit: &mut WorkshopEdit, p: &Palette) {
         Some(Line::Remove(id)) => edit.remove_material(id),
         Some(Line::Kind(id, name)) => edit.set_kind(id, name),
         Some(Line::Place(id)) => edit.keep_place(id),
+        Some(Line::Price(id)) => edit.keep_price(id),
         Some(Line::LowAt(id, n)) => edit.set_low_at(id, n),
         Some(Line::WantPhoto(id)) => edit.want_photo(id),
         Some(Line::RemovePhoto(photo)) => edit.remove_photo(photo),
@@ -1421,6 +1468,7 @@ enum Line {
     Remove(i64),
     Kind(i64, &'static str),
     Place(i64),
+    Price(i64),
     LowAt(i64, u32),
     WantPhoto(i64),
     RemovePhoto(i64),
@@ -1542,6 +1590,38 @@ fn stock_line(
                     .on_hover_text("Say it is running low at this many or fewer. 0 is off.");
                 if dragged.changed() && Some(low) != m.low_at.or(Some(0)) {
                     *act = Some(Line::LowAt(m.id, low));
+                }
+                ui.label(RichText::new("each").size(13.0).color(p.muted));
+                let price = edit.prices.entry(m.id).or_insert_with(|| price_words(m));
+                let history: Vec<String> = m
+                    .prices
+                    .iter()
+                    .rev()
+                    .map(|p| {
+                        let mut line = crate::money::say(p.each, &p.currency);
+                        if !p.place.is_empty() {
+                            line.push_str(&format!(" at {}", p.place));
+                        }
+                        if !p.on_day.is_empty() {
+                            line.push_str(&format!(" on {}", p.on_day));
+                        }
+                        line
+                    })
+                    .collect();
+                let typed = ui
+                    .add(
+                        egui::TextEdit::singleline(price)
+                            .hint_text("$0.00")
+                            .desired_width(64.0),
+                    )
+                    .on_hover_text(if history.is_empty() {
+                        "What one of it cost. The shopping list prices more of it from this."
+                            .to_string()
+                    } else {
+                        format!("Paid: {}", history.join("; "))
+                    });
+                if typed.lost_focus() {
+                    *act = Some(Line::Price(m.id));
                 }
                 let waiting = edit.photo_for == Some(m.id);
                 let label = if waiting {
@@ -2131,6 +2211,43 @@ mod tests {
             .hint
             .as_deref()
             .is_some_and(|h| h.contains("saved on this computer")));
+    }
+
+    #[test]
+    fn a_price_typed_is_kept_once_dated_and_words_that_are_not_a_price_are_refused() {
+        let mut e = edit();
+        e.material_text = "15 pine 2x4s, 3 foot".into();
+        e.add_material();
+        let id = e.materials()[0].id;
+        assert_eq!(e.prices[&id], "");
+        e.prices.insert(id, " $3.40 ".into());
+        e.keep_price(id);
+        let m = &e.materials()[0];
+        assert_eq!(m.prices.len(), 1);
+        assert_eq!(
+            (m.prices[0].each, m.prices[0].currency.as_str()),
+            (3.4, "$")
+        );
+        assert_eq!(m.prices[0].on_day, crate::shell::today());
+        assert_eq!(e.prices[&id], "$3.40");
+        // The same price again is not a new one; another is.
+        e.keep_price(id);
+        assert_eq!(e.materials()[0].prices.len(), 1);
+        e.prices.insert(id, "3.10 USD".into());
+        e.keep_price(id);
+        assert_eq!(e.materials()[0].prices.len(), 2);
+        assert_eq!(e.prices[&id], "3.10 USD");
+        e.prices.insert(id, "cheap".into());
+        e.keep_price(id);
+        assert_eq!(e.materials()[0].prices.len(), 2);
+        assert!(e
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("is not a price")));
+        assert_eq!(
+            e.prices[&id], "3.10 USD",
+            "the box goes back to the last price"
+        );
     }
 
     #[test]

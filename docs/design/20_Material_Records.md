@@ -201,8 +201,14 @@ Suggested order, each a step of the strip (doc 19 S10.5):
    boards are laid out with `mk-nest` (kerf, offcuts worth keeping), sheets in edge-to-edge strips;
    the meter is in the status bar; what is short goes on a shopping list in the fewest standard
    lengths or 4 x 8 sheets; "Keep this cut plan" writes `project/cutplan.json` and is the strip's
-   "Lay out the cuts" step. *Not yet*: prices and on order, pieces and offcuts as their own lines,
-   kerf from the tool used, turning parts across the grain, shaped parts.
+   "Lay out the cuts" step. *Then (2026-12-01)*: the plan in the project's system (an inch project
+   cuts with a ⅛ in kerf and keeps 6 in offcuts, doc 08's numbers, and says `1 1/2" × 3 1/2"`); a
+   price history per stock line (library schema 4: each price with its currency as written, where
+   and when); the shopping list priced "about" from the last price paid for the same line, scaled by
+   length or area, with totals per currency and what the stock used is worth; "On order" kept with
+   the plan; "Bought" adds the line to the workshop with its price, written so quick-add reads it
+   back. *Not yet*: a supplier's price list (CSV), comparing places to buy, pieces and offcuts as
+   their own lines, kerf from the tool used, turning parts across the grain, shaped parts.
 4. Typed custom fields and templates; CSV in and out; QR labels for locations.
 
 Decisions:

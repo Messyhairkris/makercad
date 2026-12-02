@@ -17,6 +17,7 @@ mod icon_data;
 pub mod icons;
 pub mod journey;
 pub mod materials;
+pub mod money;
 pub mod photos;
 pub mod probe;
 pub mod project_file;
@@ -354,7 +355,14 @@ impl MakerApp {
                 Ok(mut design) => {
                     design.about = Some("The carcass frame of doc 08's dresser".into());
                     app.design = Some(design);
-                    app.project = None;
+                    // Doc 08's example is in inches: an unsaved project that measures in them,
+                    // so the app's own default is left as it is.
+                    app.project = project_file::Project::new("Dresser frame", "doc 08 section 8.4")
+                        .ok()
+                        .map(|mut project| {
+                            project.set_units(mk_units::system::System::Imperial);
+                            project
+                        });
                     app.screen = Screen::Design;
                     app.env = Env::Stock;
                 }
@@ -439,13 +447,19 @@ impl MakerApp {
     /// by SolidCraft's measure, the workshop's lines (its file is read, never made here) and the
     /// project's own, and what was chosen before (this session's, else the project's kept plan).
     fn refresh_cut(&mut self) {
+        // In the project's measuring system: changing it lays the plan out again.
+        let rules = stock_cut::Rules::for_system(self.units_now().system());
         let Some(design) = self.design.as_mut() else {
             self.cut = None;
             return;
         };
         let stamp = design.edits();
         let id = design.id();
-        if self.cut.as_ref().is_some_and(|c| c.stamp == stamp) {
+        if self
+            .cut
+            .as_ref()
+            .is_some_and(|c| c.stamp == stamp && c.rules == rules)
+        {
             return;
         }
         // Another design starts from its own project's plan, not this one's choices.
@@ -474,20 +488,66 @@ impl MakerApp {
                     .collect()
             })
             .unwrap_or_default();
-        let (choices, kept) = match self.cut.take() {
-            Some(before) => (before.choices, before.kept),
+        let (choices, kept, ordered) = match self.cut.take() {
+            Some(before) => (before.choices, before.kept, before.ordered),
             None => match entry(stock_cut::PLAN_ENTRY) {
                 Some(bytes) => {
-                    let (choices, names) = stock_cut::read_plan(&bytes);
-                    (choices, Some(names))
+                    let kept = stock_cut::read_plan(&bytes);
+                    (kept.choices, Some(kept.names), kept.ordered)
                 }
-                None => (Default::default(), None),
+                None => Default::default(),
             },
         };
         let sources = stock_cut::sources(&workshop, &own);
-        let mut cut = stock_cut::StockCut::new(stamp, parts, sources, choices, kept);
+        let mut cut = stock_cut::StockCut::new(stamp, parts, sources, choices, kept, rules);
         cut.design = id;
+        cut.ordered = ordered;
         self.cut = Some(cut);
+    }
+
+    /// "Bought" on the shopping list's thing `index`: it joins the workshop as a stock line with
+    /// its kind and its price (dated today), comes off "on order", and the cuts are laid out
+    /// again with it. Returns what to tell the person.
+    fn bought(&mut self, index: usize) -> String {
+        let Some(cut) = self.cut.as_ref() else {
+            return "There is no shopping list.".into();
+        };
+        let Some(buy) = cut.plan.buy.get(index).cloned() else {
+            return "That is no longer on the list.".into();
+        };
+        let Some(line) = stock_cut::bought_line(&buy, &cut.sources) else {
+            return "Add it in My workshop: its size has no lumber name to write it with.".into();
+        };
+        let Some(path) = quest_screen::library_path() else {
+            return "There is no folder for the workshop.".into();
+        };
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let today = shell::today();
+        let added = mk_inventory::library::Library::open(&path).and_then(|library| {
+            let m = library.add_material(&line.said)?;
+            library.set_kind(m.id, &line.kind_name)?;
+            if let Some(each) = &line.each {
+                library.add_price(m.id, each.amount, &each.currency, "", &today)?;
+            }
+            Ok(m)
+        });
+        match added {
+            Ok(_) => {
+                if let Some(cut) = self.cut.as_mut() {
+                    cut.ordered.remove(&buy.what);
+                    // The stock changed: the plan is laid out again on the next frame.
+                    cut.stamp = 0;
+                }
+                self.refresh_workshop_counts();
+                format!(
+                    "\u{201c}{}\u{201d} is in your workshop now, and the cuts use it.",
+                    line.said
+                )
+            }
+            Err(e) => format!("Not added: {e}"),
+        }
     }
 
     /// "Keep this cut plan": the plan goes into the project (written on its next save), and the
@@ -529,7 +589,8 @@ impl MakerApp {
         // A cut plan kept before the project existed goes into it now.
         if let (Some(cut), Some(project)) = (self.cut.as_ref(), self.project.as_mut()) {
             if cut.is_kept() {
-                let kept = stock_cut::plan_json(&cut.plan, &cut.sources, &cut.choices);
+                let kept =
+                    stock_cut::plan_json(&cut.plan, &cut.sources, &cut.choices, &cut.ordered);
                 put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }
         }
@@ -1396,6 +1457,22 @@ impl MakerApp {
                 if let Some(e) = self.open_workshop(1) {
                     self.notice = Some((e, now + 8.0));
                 }
+            }
+            Some(stock_cut::CutAction::Order(what)) => {
+                if let Some(cut) = self.cut.as_mut() {
+                    cut.order(&what);
+                    // A kept plan carries what is on order.
+                    if cut.is_kept() {
+                        let bytes = cut.keep();
+                        if let Some(project) = self.project.as_mut() {
+                            put_entry(project, stock_cut::PLAN_ENTRY, bytes);
+                        }
+                    }
+                }
+            }
+            Some(stock_cut::CutAction::Bought(index)) => {
+                let said = self.bought(index);
+                self.notice = Some((said, now + 6.0));
             }
             None => {}
         }

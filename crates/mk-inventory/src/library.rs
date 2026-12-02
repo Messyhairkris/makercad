@@ -16,6 +16,9 @@
 //! (a catalogue name, "Pine"), where it is kept, the count at which it is running low, and its
 //! photos. A photo is a file name inside the library's own `media` folder, never a path outside
 //! it (doc 20 §20.7); the files themselves are the app's to write.
+//!
+//! Version 4 (doc 20 §20.9) adds what a stock line cost: a price history, each price with its
+//! currency as the maker wrote it ("$", "£", "EUR"), where it was paid and when.
 
 use std::fmt;
 use std::path::Path;
@@ -28,7 +31,7 @@ use crate::taxonomy;
 use crate::taxonomy_data::Access;
 
 /// The schema this code writes and reads.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 /// The library's file name, in the app's data folder.
 pub const FILE_NAME: &str = "library.db";
 
@@ -79,6 +82,19 @@ CREATE TABLE photos (
     what TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX photos_by_material ON photos (material_id, id);
+";
+
+/// Version 4: what a stock line cost, oldest first. Lines from a version 3 file have no prices.
+const SCHEMA_V4: &str = "
+CREATE TABLE prices (
+    id INTEGER PRIMARY KEY,
+    material_id INTEGER NOT NULL,
+    each REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT '',
+    place TEXT NOT NULL DEFAULT '',
+    on_day TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX prices_by_material ON prices (material_id, id);
 ";
 
 /// Why the library could not do something.
@@ -149,6 +165,20 @@ pub struct Photo {
     pub what: String,
 }
 
+/// What one of a stock line cost once (doc 20 §20.9).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Price {
+    pub id: i64,
+    /// For one board, sheet or piece.
+    pub each: f64,
+    /// The currency as the maker wrote it: "$", "£", "EUR"; "" when not said.
+    pub currency: String,
+    /// Where it was paid ("the timber yard"); "" when not said.
+    pub place: String,
+    /// When ("2026-11-12"); "" when not said.
+    pub on_day: String,
+}
+
 /// One stock line (doc 20 §20.5): a quick-add line as it was understood, and what the maker has
 /// said about it since.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,12 +194,19 @@ pub struct Material {
     pub low_at: Option<u32>,
     /// Its photos, oldest first: the first is the line's picture (doc 20 §20.7).
     pub photos: Vec<Photo>,
+    /// What one of it cost, oldest first (doc 20 §20.9).
+    pub prices: Vec<Price>,
 }
 
 impl Material {
     /// Whether it is on hand and at or below the count it is watched at (doc 20 §20.9).
     pub fn running_low(&self) -> bool {
         self.on_hand && self.low_at.is_some_and(|low| self.item.qty <= low)
+    }
+
+    /// The price paid last, if any.
+    pub fn last_price(&self) -> Option<&Price> {
+        self.prices.last()
     }
 }
 
@@ -256,6 +293,9 @@ impl Library {
             }
             if version < 3 {
                 tx.execute_batch(SCHEMA_V3)?;
+            }
+            if version < 4 {
+                tx.execute_batch(SCHEMA_V4)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -420,6 +460,7 @@ impl Library {
             place: String::new(),
             low_at: None,
             photos: Vec::new(),
+            prices: Vec::new(),
         })
     }
 
@@ -455,7 +496,62 @@ impl Library {
                 m.photos.push(photo);
             }
         }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, material_id, each, currency, place, on_day FROM prices
+             ORDER BY material_id, id",
+        )?;
+        let prices = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(1)?,
+                Price {
+                    id: row.get(0)?,
+                    each: row.get(2)?,
+                    currency: row.get(3)?,
+                    place: row.get(4)?,
+                    on_day: row.get(5)?,
+                },
+            ))
+        })?;
+        for price in prices {
+            let (owner, price) = price?;
+            if let Some(m) = out.iter_mut().find(|m| m.id == owner) {
+                m.prices.push(price);
+            }
+        }
         Ok(out)
+    }
+
+    /// Says what one of a line cost (a number of 0 or more), in `currency` as written, where and
+    /// when. Returns the price's id, or None when there is no such line or the number is not a
+    /// price.
+    pub fn add_price(
+        &self,
+        id: i64,
+        each: f64,
+        currency: &str,
+        place: &str,
+        on_day: &str,
+    ) -> Result<Option<i64>, LibraryError> {
+        if !each.is_finite() || each < 0.0 {
+            return Ok(None);
+        }
+        let have: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM materials WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if have.is_none() {
+            return Ok(None);
+        }
+        self.conn.execute(
+            "INSERT INTO prices (material_id, each, currency, place, on_day)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, each, currency.trim(), place.trim(), on_day.trim()],
+        )?;
+        Ok(Some(self.conn.last_insert_rowid()))
     }
 
     /// Says what material kind a line is (a catalogue name; "" for not said); false when there is
@@ -537,10 +633,12 @@ impl Library {
         Ok(n > 0)
     }
 
-    /// Removes a material line and its photos' entries; false when there is no such line.
+    /// Removes a material line, its photos' entries and its prices; false when there is no such
+    /// line.
     pub fn remove_material(&self, id: i64) -> Result<bool, LibraryError> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM photos WHERE material_id = ?1", params![id])?;
+        tx.execute("DELETE FROM prices WHERE material_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM materials WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(n > 0)
@@ -599,6 +697,7 @@ fn material_row(row: &Row<'_>) -> rusqlite::Result<Result<Material, LibraryError
         place: row.get(15)?,
         low_at,
         photos: Vec::new(),
+        prices: Vec::new(),
     }))
 }
 
@@ -621,7 +720,7 @@ mod tests {
     fn a_new_library_is_set_up_at_the_newest_version_and_empty() {
         let lib = Library::in_memory().unwrap();
         assert_eq!(lib.schema_version().unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
         assert!(lib.tools().unwrap().is_empty());
         assert!(lib.materials().unwrap().is_empty());
     }
@@ -930,12 +1029,53 @@ mod tests {
             .unwrap();
         }
         let lib = Library::open(&path).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 3);
+        assert_eq!(lib.schema_version().unwrap(), SCHEMA_VERSION);
         let m = &lib.materials().unwrap()[0];
         assert_eq!(m.item.qty, 15);
         assert!(m.kind_name.is_empty() && m.place.is_empty());
         assert_eq!(m.low_at, None);
         assert!(m.photos.is_empty() && !m.running_low());
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stock_lines_prices_are_kept_oldest_first_and_go_with_it() {
+        let dir = scratch("prices");
+        let path = dir.join(FILE_NAME);
+        let (pine, ply) = {
+            let lib = Library::open(&path).unwrap();
+            let pine = lib.add_material("15 pine 2x4s, 3 foot").unwrap().id;
+            let ply = lib.add_material("half sheet 3/4 ply").unwrap().id;
+            lib.add_price(pine, 3.4, "$", "the big box store", "2026-11-12")
+                .unwrap()
+                .unwrap();
+            lib.add_price(ply, 52.0, " \u{a3} ", "", "")
+                .unwrap()
+                .unwrap();
+            lib.add_price(pine, 3.1, "$", " the timber yard ", "2026-11-29")
+                .unwrap()
+                .unwrap();
+            assert_eq!(lib.add_price(pine, -1.0, "$", "", "").unwrap(), None);
+            assert_eq!(lib.add_price(pine, f64::NAN, "$", "", "").unwrap(), None);
+            assert_eq!(lib.add_price(pine + 99, 1.0, "$", "", "").unwrap(), None);
+            (pine, ply)
+        };
+        let lib = Library::open(&path).unwrap();
+        let lines = lib.materials().unwrap();
+        let p = &lines[0].prices;
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].each, p[0].currency.as_str()), (3.4, "$"));
+        assert_eq!(p[1].place, "the timber yard");
+        assert_eq!(lines[0].last_price().map(|p| p.each), Some(3.1));
+        assert_eq!(lines[1].prices[0].currency, "\u{a3}");
+        assert!(lib.remove_material(pine).unwrap());
+        let left: i64 = lib
+            .conn
+            .query_row("SELECT COUNT(*) FROM prices", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 1, "only the ply's price is left");
+        assert_eq!(lib.materials().unwrap()[0].id, ply);
         drop(lib);
         let _ = std::fs::remove_dir_all(&dir);
     }

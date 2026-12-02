@@ -12,27 +12,83 @@
 //!   sheet's thickness and lies inside it. A part said to be of a kind only takes stock of that
 //!   kind. The person can choose another fitting line, or "buy it".
 //! - **Layout** (doc 08 §8.3): boards with `mk-nest` (first fit longest first, and a search for
-//!   fewer boards when there are few pieces), the saw's kerf counted and offcuts of 150 mm or more
-//!   kept; sheets in strips ripped the length of the sheet and cut across (every cut edge to edge,
-//!   as a circular saw makes them). Part lengths run along the grain: parts are not turned.
+//!   fewer boards when there are few pieces), the saw's kerf counted and offcuts long enough to
+//!   keep kept ([`Rules`]); sheets in strips ripped the length of the sheet and cut across (every
+//!   cut edge to edge, as a circular saw makes them). Part lengths run along the grain: parts are
+//!   not turned.
 //! - **Buying** (doc 08 §8.7): what does not fit what there is, in the fewest standard lengths
 //!   (8, 10 or 12 ft) or 4 x 8 ft sheets that hold it.
+//! - **Money** (doc 20 §20.9): what the stock used is worth, and what buying costs, from the last
+//!   price paid for the same line, scaled by length or area and said to be "about"; a thing to
+//!   buy can be marked on order, and bought (it then joins the workshop with its price).
+//! - **Words** are in the project's measuring system (D34): `1 1/2" × 3 1/2"` in an inch project,
+//!   "38.1 × 88.9 mm" in a metric one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{vec2, Align, Frame, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
 use mk_inventory::library::Material as Line;
 use mk_inventory::quickadd::{quick_add, Item, Kind as Form};
+use mk_units::system::{show as show_length, System};
 use serde_json::{json, Value};
 
 use crate::materials;
+use crate::money::{self, Money};
 use crate::quest_screen::{accent_button, card, muted, plain_button};
 use crate::theme::{self, Palette};
 
-/// The saw's kerf (mm): a circular saw's ⅛ inch, until each cut knows its tool (doc 08 §8.6).
-pub const KERF_MM: f64 = 3.2;
-/// An offcut at least this long (mm) goes back on the rack (doc 08 §8.4: 6 inches).
-pub const USABLE_MM: f64 = 150.0;
+/// The saw and the keepers, in the project's measuring system (doc 08 §8.4, §8.6): a circular
+/// saw's kerf, until each cut knows its tool, and the shortest offcut worth putting back on the
+/// rack. In inches they are doc 08's own ⅛ inch and 6 inches; in millimetres, 3.2 and 150.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub system: System,
+    pub kerf_mm: f64,
+    pub usable_mm: f64,
+}
+
+impl Rules {
+    /// The rules a project in `system` cuts by.
+    pub fn for_system(system: System) -> Self {
+        match system {
+            System::Metric => Self {
+                system,
+                kerf_mm: 3.2,
+                usable_mm: 150.0,
+            },
+            System::Imperial => Self {
+                system,
+                kerf_mm: 25.4 / 8.0,
+                usable_mm: 6.0 * 25.4,
+            },
+        }
+    }
+
+    /// One length with its unit: "914.4 mm", `36"`.
+    pub fn len(&self, mm: f64) -> String {
+        show_length(mm, self.system)
+    }
+
+    /// Sizes side by side: "38.1 × 88.9 × 838.2 mm", `1 1/2" × 3 1/2" × 33"`.
+    pub fn sizes(&self, sizes: &[f64]) -> String {
+        match self.system {
+            System::Metric => format!(
+                "{} mm",
+                sizes
+                    .iter()
+                    .map(|v| mm(*v))
+                    .collect::<Vec<_>>()
+                    .join(" \u{d7} ")
+            ),
+            System::Imperial => sizes
+                .iter()
+                .map(|v| show_length(*v, System::Imperial))
+                .collect::<Vec<_>>()
+                .join(" \u{d7} "),
+        }
+    }
+}
+
 /// How far a part's section may be from a board's and still be cut from it as it is (mm).
 pub const SECTION_MM: f64 = 1.0;
 /// How far a part's thickness may be from a sheet's (mm): "3/4 ply" is 18 to 19 mm.
@@ -63,10 +119,9 @@ impl Part {
         materials::kind(&self.material)
     }
 
-    /// Its size as a person reads it: "38 × 89 × 838 mm".
-    pub fn words(&self) -> String {
-        let [t, w, l] = self.size;
-        format!("{} \u{d7} {} \u{d7} {} mm", mm(t), mm(w), mm(l))
+    /// Its size as a person reads it: "38.1 × 88.9 × 838.2 mm", `1 1/2" × 3 1/2" × 33"`.
+    pub fn words(&self, rules: &Rules) -> String {
+        rules.sizes(&self.size)
     }
 }
 
@@ -142,6 +197,8 @@ pub struct Source {
     pub qty: u32,
     /// Whether it is the workshop's (else the project's own).
     pub workshop: bool,
+    /// What one board or sheet of it cost last, when said.
+    pub price: Option<Money>,
 }
 
 impl Source {
@@ -156,28 +213,27 @@ impl Source {
         }
     }
 
-    /// One board or sheet of it: "pine board 38 × 89 mm, 914 mm long".
-    pub fn one(&self) -> String {
+    /// One board or sheet of it: "pine board 38 × 89 mm, 914.4 mm long", `pine board 1 1/2" ×
+    /// 3 1/2", 36" long`.
+    pub fn one(&self, rules: &Rules) -> String {
         match self.shape {
             Shape::Board {
                 section: (a, b),
                 length,
             } => format!(
-                "{} board {} \u{d7} {} mm, {} mm long",
+                "{} board {}, {} long",
                 self.stuff(),
-                mm(a),
-                mm(b),
-                mm(length)
+                rules.sizes(&[a, b]),
+                rules.len(length)
             ),
             Shape::Sheet {
                 thickness,
                 sides: (a, b),
             } => format!(
-                "{} sheet {} mm, {} \u{d7} {} mm",
+                "{} sheet {}, {}",
                 self.stuff(),
-                mm(thickness),
-                mm(a),
-                mm(b)
+                rules.len(thickness),
+                rules.sizes(&[a, b])
             ),
         }
     }
@@ -240,6 +296,10 @@ pub fn sources(workshop: &[Line], project: &[(String, u32)]) -> Vec<Source> {
             shape,
             qty: m.item.qty,
             workshop: true,
+            price: m.last_price().map(|p| Money {
+                amount: p.each,
+                currency: p.currency.clone(),
+            }),
         });
     }
     for (i, (said, qty)) in project.iter().enumerate() {
@@ -259,6 +319,7 @@ pub fn sources(workshop: &[Line], project: &[(String, u32)]) -> Vec<Source> {
             shape,
             qty: *qty,
             workshop: false,
+            price: None,
         });
     }
     out
@@ -357,6 +418,8 @@ pub struct Piece {
     pub cuts: Vec<Cut>,
     /// A board's offcut at the far end (mm); a sheet's is not counted.
     pub offcut: f64,
+    /// Whether that offcut is long enough to keep.
+    pub kept: bool,
 }
 
 /// How one line is used.
@@ -385,6 +448,20 @@ pub struct Buy {
     pub what: String,
     /// For which parts.
     pub parts: Vec<String>,
+    /// The stock line it is more of (an index into the sources), when it is.
+    pub like: Option<usize>,
+    /// What one of it is (mm): a board's length, or a sheet's sides; None for a part with no
+    /// stock like it.
+    pub size: Option<Bought>,
+    /// About what one costs, from the last price paid for the line it is like.
+    pub each: Option<Money>,
+}
+
+/// The size of one thing bought (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bought {
+    Board { length: f64 },
+    Sheet { sides: (f64, f64) },
 }
 
 /// The cut plan.
@@ -397,8 +474,13 @@ pub struct Plan {
     pub buy: Vec<Buy>,
 }
 
-/// The cut plan for `parts` from `sources`, with what the person chose.
-pub fn plan(parts: Vec<Part>, sources: &[Source], choices: &BTreeMap<String, Choice>) -> Plan {
+/// The cut plan for `parts` from `sources`, with what the person chose, by `rules`.
+pub fn plan(
+    parts: Vec<Part>,
+    sources: &[Source],
+    choices: &BTreeMap<String, Choice>,
+    rules: &Rules,
+) -> Plan {
     let from: Vec<Option<usize>> = parts
         .iter()
         .map(
@@ -424,14 +506,14 @@ pub fn plan(parts: Vec<Part>, sources: &[Source], choices: &BTreeMap<String, Cho
         if mine.is_empty() {
             continue;
         }
-        let used = lay_out(source, &mine, Some(source.qty));
+        let used = lay_out(source, &mine, Some(source.qty), rules);
         if !used.short.is_empty() {
             let short: Vec<&Part> = mine
                 .iter()
                 .copied()
                 .filter(|p| used.short.contains(&p.name))
                 .collect();
-            buy.extend(to_buy(source, &short));
+            buy.extend(to_buy(index, source, &short, rules));
         }
         uses.push(Use {
             source: index,
@@ -445,7 +527,7 @@ pub fn plan(parts: Vec<Part>, sources: &[Source], choices: &BTreeMap<String, Cho
             .kind()
             .map_or("stock".to_string(), |k| k.name.to_lowercase());
         loose
-            .entry(format!("{stuff} for a part {}", part.words()))
+            .entry(format!("{stuff} for a part {}", part.words(rules)))
             .or_default()
             .push(part.name.clone());
     }
@@ -454,7 +536,13 @@ pub fn plan(parts: Vec<Part>, sources: &[Source], choices: &BTreeMap<String, Cho
             qty: names.len(),
             what,
             parts: names,
+            like: None,
+            size: None,
+            each: None,
         });
+    }
+    for b in buy.iter_mut() {
+        b.each = estimate(b, sources);
     }
     Plan {
         parts,
@@ -465,7 +553,8 @@ pub fn plan(parts: Vec<Part>, sources: &[Source], choices: &BTreeMap<String, Cho
 }
 
 /// Lays `parts` out on `count` of `source`'s boards or sheets (None: as many as it takes).
-fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>) -> Use {
+fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>, rules: &Rules) -> Use {
+    let kerf = rules.kerf_mm;
     let n = count.unwrap_or(parts.len() as u32);
     match source.shape {
         Shape::Board {
@@ -486,7 +575,7 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>) -> Use {
                     qty: 1,
                 })
                 .collect();
-            let laid = mk_nest::lay_out(&stock, &wanted, KERF_MM, USABLE_MM);
+            let laid = mk_nest::lay_out(&stock, &wanted, kerf, rules.usable_mm);
             let long = |name: &str| {
                 parts
                     .iter()
@@ -511,7 +600,7 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>) -> Use {
                                 width: wide,
                             };
                             at += l;
-                            at += KERF_MM.min(length - at).max(0.0);
+                            at += kerf.min(length - at).max(0.0);
                             cut
                         })
                         .collect();
@@ -520,6 +609,7 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>) -> Use {
                         width: wide,
                         cuts,
                         offcut: b.offcut,
+                        kept: b.offcut >= rules.usable_mm,
                     }
                 })
                 .collect();
@@ -537,7 +627,7 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>) -> Use {
             }
         }
         Shape::Sheet { sides: (a, b), .. } => {
-            let (pieces, short) = strips((a, b), n as usize, parts);
+            let (pieces, short) = strips((a, b), n as usize, parts, kerf);
             let area: f64 = pieces
                 .iter()
                 .flat_map(|s| &s.cuts)
@@ -565,7 +655,12 @@ struct Strip {
 
 /// Sheet layout: widest parts first; each into the first strip it fits (as wide or wider, room
 /// left along it), else a new strip on the first sheet with room across, else a new sheet.
-fn strips(sheet: (f64, f64), count: usize, parts: &[&Part]) -> (Vec<Piece>, Vec<String>) {
+fn strips(
+    sheet: (f64, f64),
+    count: usize,
+    parts: &[&Part],
+    kerf: f64,
+) -> (Vec<Piece>, Vec<String>) {
     let (side, long) = sheet;
     let mut order: Vec<&Part> = parts.to_vec();
     order.sort_by(|p, q| {
@@ -593,7 +688,7 @@ fn strips(sheet: (f64, f64), count: usize, parts: &[&Part]) -> (Vec<Piece>, Vec<
             for row in rows.iter_mut() {
                 if w <= row.width + 1e-6 && row.used + l <= long + 1e-6 {
                     piece.cuts.push(cut(row.used, row.across));
-                    row.used = (row.used + l + KERF_MM).min(long);
+                    row.used = (row.used + l + kerf).min(long);
                     placed = true;
                     break 'sheets;
                 }
@@ -603,9 +698,9 @@ fn strips(sheet: (f64, f64), count: usize, parts: &[&Part]) -> (Vec<Piece>, Vec<
                 rows.push(Strip {
                     across: *next,
                     width: w,
-                    used: (l + KERF_MM).min(long),
+                    used: (l + kerf).min(long),
                 });
-                *next = (*next + w + KERF_MM).min(side);
+                *next = (*next + w + kerf).min(side);
                 placed = true;
                 break;
             }
@@ -617,13 +712,14 @@ fn strips(sheet: (f64, f64), count: usize, parts: &[&Part]) -> (Vec<Piece>, Vec<
                     width: side,
                     cuts: vec![cut(0.0, 0.0)],
                     offcut: 0.0,
+                    kept: false,
                 },
                 vec![Strip {
                     across: 0.0,
                     width: w,
-                    used: (l + KERF_MM).min(long),
+                    used: (l + kerf).min(long),
                 }],
-                (w + KERF_MM).min(side),
+                (w + kerf).min(side),
             ));
             placed = true;
         }
@@ -636,7 +732,7 @@ fn strips(sheet: (f64, f64), count: usize, parts: &[&Part]) -> (Vec<Piece>, Vec<
 
 /// What to buy for the parts that did not fit on `source`: the same stuff, in the fewest
 /// standard boards (the least length, then the fewest) or 4 x 8 ft sheets.
-fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
+fn to_buy(index: usize, source: &Source, short: &[&Part], rules: &Rules) -> Vec<Buy> {
     let names: Vec<String> = short.iter().map(|p| p.name.clone()).collect();
     match source.shape {
         Shape::Board { section, .. } => {
@@ -647,23 +743,25 @@ fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
                         shape: Shape::Board { section, length },
                         ..source.clone()
                     };
-                    let laid = lay_out(&sold, short, None);
+                    let laid = lay_out(&sold, short, None, rules);
                     let n = laid.pieces.len();
                     laid.short
                         .is_empty()
-                        .then_some((n as f64 * length, n, words))
+                        .then_some((n as f64 * length, n, words, length))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             match best {
-                Some((_, qty, words)) => vec![Buy {
+                Some((_, qty, words, length)) => vec![Buy {
                     qty,
                     what: format!(
-                        "{} board {} \u{d7} {} mm, {words}",
+                        "{} board {}, {words}",
                         source.stuff(),
-                        mm(section.0),
-                        mm(section.1)
+                        rules.sizes(&[section.0, section.1])
                     ),
                     parts: names,
+                    like: Some(index),
+                    size: Some(Bought::Board { length }),
+                    each: None,
                 }],
                 None => vec![Buy {
                     qty: short.len(),
@@ -672,6 +770,9 @@ fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
                         source.stuff()
                     ),
                     parts: names,
+                    like: Some(index),
+                    size: None,
+                    each: None,
                 }],
             }
         }
@@ -683,21 +784,24 @@ fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
                 },
                 ..source.clone()
             };
-            let laid = lay_out(&sold, short, None);
+            let laid = lay_out(&sold, short, None, rules);
             let mut out = Vec::new();
             if !laid.pieces.is_empty() {
+                let sides = match rules.system {
+                    System::Metric => "1220 \u{d7} 2440 mm (4 \u{d7} 8 ft)".to_string(),
+                    System::Imperial => "4 \u{d7} 8 ft".to_string(),
+                };
                 out.push(Buy {
                     qty: laid.pieces.len(),
-                    what: format!(
-                        "{} sheet {} mm, 1220 \u{d7} 2440 mm (4 \u{d7} 8 ft)",
-                        source.stuff(),
-                        mm(thickness)
-                    ),
+                    what: format!("{} sheet {}, {sides}", source.stuff(), rules.len(thickness)),
                     parts: names
                         .iter()
                         .filter(|n| !laid.short.contains(n))
                         .cloned()
                         .collect(),
+                    like: Some(index),
+                    size: Some(Bought::Sheet { sides: BUY_SHEET }),
+                    each: None,
                 });
             }
             if !laid.short.is_empty() {
@@ -705,6 +809,9 @@ fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
                     qty: laid.short.len(),
                     what: format!("{} larger than a 4 \u{d7} 8 ft sheet", source.stuff()),
                     parts: laid.short,
+                    like: Some(index),
+                    size: None,
+                    each: None,
                 });
             }
             out
@@ -712,7 +819,48 @@ fn to_buy(source: &Source, short: &[&Part]) -> Vec<Buy> {
     }
 }
 
+/// About what one of `b` costs: the last price paid for the line it is like, times its length
+/// (a board) or its area (a sheet) over that line's. None when nothing like it has a price.
+pub fn estimate(b: &Buy, sources: &[Source]) -> Option<Money> {
+    let source = sources.get(b.like?)?;
+    let paid = source.price.as_ref()?;
+    let share = match (b.size?, source.shape) {
+        (Bought::Board { length }, Shape::Board { length: had, .. }) => length / had,
+        (Bought::Sheet { sides: (a, c) }, Shape::Sheet { sides: (x, y), .. }) => (a * c) / (x * y),
+        _ => return None,
+    };
+    if share.is_finite() && share > 0.0 {
+        Some(paid.times(share))
+    } else {
+        None
+    }
+}
+
 impl Plan {
+    /// About what buying all of it costs, one total per currency (empty when nothing has a
+    /// price).
+    pub fn to_spend(&self) -> Vec<Money> {
+        let each: Vec<Money> = self
+            .buy
+            .iter()
+            .filter_map(|b| b.each.as_ref().map(|m| m.times(b.qty as f64)))
+            .collect();
+        money::totals(&each)
+    }
+
+    /// What the stock this plan uses is worth, from what was paid for it.
+    pub fn stock_worth(&self, sources: &[Source]) -> Vec<Money> {
+        let each: Vec<Money> = self
+            .uses
+            .iter()
+            .filter_map(|u| {
+                let paid = sources.get(u.source)?.price.as_ref()?;
+                Some(paid.times(u.pieces.len() as f64))
+            })
+            .collect();
+        money::totals(&each)
+    }
+
     /// The material meter's words (doc 08 §8.2), one line per stock line used: "pine board 38 ×
     /// 89 mm: 11 of 15 boards, waste 9%"; then what is short and what has no stock.
     pub fn meter(&self, sources: &[Source]) -> Vec<String> {
@@ -759,8 +907,14 @@ impl Plan {
 
 // ---- keeping the plan in the project ----
 
-/// The kept plan as the project file has it: each part and what it is cut from.
-pub fn plan_json(plan: &Plan, sources: &[Source], choices: &BTreeMap<String, Choice>) -> Vec<u8> {
+/// The kept plan as the project file has it: each part and what it is cut from, and what is on
+/// order.
+pub fn plan_json(
+    plan: &Plan,
+    sources: &[Source],
+    choices: &BTreeMap<String, Choice>,
+    ordered: &BTreeSet<String>,
+) -> Vec<u8> {
     let parts: Vec<Value> = plan
         .parts
         .iter()
@@ -779,14 +933,31 @@ pub fn plan_json(plan: &Plan, sources: &[Source], choices: &BTreeMap<String, Cho
             })
         })
         .collect();
-    serde_json::to_vec_pretty(&json!({ "version": 1, "parts": parts })).unwrap_or_default()
+    serde_json::to_vec_pretty(&json!({ "version": 1, "parts": parts, "ordered": ordered }))
+        .unwrap_or_default()
 }
 
-/// What a kept plan says was chosen, and the parts it was kept for (sorted).
-pub fn read_plan(bytes: &[u8]) -> (BTreeMap<String, Choice>, Vec<String>) {
+/// A kept plan, read back: what was chosen, the parts it was kept for (sorted), and what is on
+/// order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    pub choices: BTreeMap<String, Choice>,
+    pub names: Vec<String>,
+    pub ordered: BTreeSet<String>,
+}
+
+/// Reads a kept plan (nothing, from bytes that are not one).
+pub fn read_plan(bytes: &[u8]) -> Kept {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return (BTreeMap::new(), Vec::new());
+        return Kept::default();
     };
+    let ordered = value["ordered"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
     let mut choices = BTreeMap::new();
     let mut names = Vec::new();
     for p in value["parts"].as_array().into_iter().flatten() {
@@ -802,7 +973,11 @@ pub fn read_plan(bytes: &[u8]) -> (BTreeMap<String, Choice>, Vec<String>) {
         choices.insert(name.to_string(), choice);
     }
     names.sort();
-    (choices, names)
+    Kept {
+        choices,
+        names,
+        ordered,
+    }
 }
 
 // ---- the page ----
@@ -820,18 +995,23 @@ pub struct StockCut {
     pub kept: Option<Vec<String>>,
     /// What to tell the person about the last thing done here.
     pub hint: Option<String>,
+    /// The saw, the keepers and the measuring system the plan is in.
+    pub rules: Rules,
+    /// What is on order (each by its words on the shopping list).
+    pub ordered: BTreeSet<String>,
 }
 
 impl StockCut {
-    /// A plan for `parts` from `sources`, with what was chosen before.
+    /// A plan for `parts` from `sources`, with what was chosen before, by `rules`.
     pub fn new(
         stamp: u64,
         parts: Vec<Part>,
         sources: Vec<Source>,
         choices: BTreeMap<String, Choice>,
         kept: Option<Vec<String>>,
+        rules: Rules,
     ) -> Self {
-        let plan = plan(parts, &sources, &choices);
+        let plan = plan(parts, &sources, &choices, &rules);
         Self {
             stamp,
             design: 0,
@@ -840,6 +1020,8 @@ impl StockCut {
             plan,
             kept,
             hint: None,
+            rules,
+            ordered: BTreeSet::new(),
         }
     }
 
@@ -851,7 +1033,7 @@ impl StockCut {
             self.choices.insert(part.to_string(), choice);
         }
         let parts = std::mem::take(&mut self.plan.parts);
-        self.plan = plan(parts, &self.sources, &self.choices);
+        self.plan = plan(parts, &self.sources, &self.choices, &self.rules);
     }
 
     /// Whether the plan kept is for the parts the design has now.
@@ -862,7 +1044,14 @@ impl StockCut {
     /// The bytes to keep in the project, and marks it kept.
     pub fn keep(&mut self) -> Vec<u8> {
         self.kept = Some(self.plan.names());
-        plan_json(&self.plan, &self.sources, &self.choices)
+        plan_json(&self.plan, &self.sources, &self.choices, &self.ordered)
+    }
+
+    /// Marks a thing to buy as on order, or not any more.
+    pub fn order(&mut self, what: &str) {
+        if !self.ordered.remove(what) {
+            self.ordered.insert(what.to_string());
+        }
     }
 }
 
@@ -873,6 +1062,79 @@ pub enum CutAction {
     Keep,
     /// "Open My workshop" (to add stock).
     Workshop,
+    /// "On order" on a thing to buy (its words): marks it, or unmarks it.
+    Order(String),
+    /// "Bought" on a thing to buy (its place on the list): it joins the workshop.
+    Bought(usize),
+}
+
+/// A stock line for the workshop, made from something bought: the words quick-add reads it from,
+/// how many, its kind, and what one cost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewLine {
+    pub said: String,
+    pub qty: u32,
+    pub kind_name: String,
+    pub each: Option<Money>,
+}
+
+/// The lumber names a bought board is written with, when its section is one of them.
+const NOMINALS: [&str; 17] = [
+    "1x2", "1x3", "1x4", "1x6", "1x8", "1x10", "1x12", "2x2", "2x3", "2x4", "2x6", "2x8", "2x10",
+    "2x12", "4x4", "4x6", "6x6",
+];
+
+/// The workshop line for a thing bought, written so quick-add reads it back as the same boards or
+/// sheets ("2 pine 2x4s, 8 foot"; "1 sheet 3/4\" birch plywood"). None when it cannot be written
+/// that way (a section with no lumber name, a part with no stock like it): then it is added in
+/// My workshop by hand.
+pub fn bought_line(b: &Buy, sources: &[Source]) -> Option<NewLine> {
+    let source = sources.get(b.like?)?;
+    let said = match (b.size?, source.shape) {
+        (Bought::Board { length }, Shape::Board { section, .. }) => {
+            let nominal = NOMINALS.iter().find(|n| {
+                mk_units::nominal_lumber(n).is_some_and(|(a, c)| {
+                    (a - section.0).abs() < 0.6 && (c - section.1).abs() < 0.6
+                })
+            })?;
+            let feet = length / 304.8;
+            if (feet - feet.round()).abs() > 1e-6 {
+                return None;
+            }
+            format!(
+                "{} {} {nominal}s, {} foot",
+                b.qty,
+                source.stuff(),
+                feet.round()
+            )
+        }
+        (Bought::Sheet { .. }, Shape::Sheet { thickness, .. }) => {
+            let thick = mk_units::format_inches(thickness, 32);
+            let sheets = if b.qty == 1 { "sheet" } else { "sheets" };
+            format!("{} {sheets} {thick} {}", b.qty, source.stuff())
+        }
+        _ => return None,
+    };
+    // Only what quick-add reads back as the same stuff.
+    let item = quick_add(&said);
+    let back = shape_of(&item)?;
+    let same = match (back, b.size?) {
+        (Shape::Board { length, .. }, Bought::Board { length: l }) => (length - l).abs() < 1.0,
+        // A "sheet" reads as 4 x 8 ft exactly; the one bought is 1220 x 2440 mm.
+        (Shape::Sheet { sides, .. }, Bought::Sheet { sides: s }) => {
+            (sides.0 - s.0).abs() < 2.0 && (sides.1 - s.1).abs() < 2.0
+        }
+        _ => false,
+    };
+    if !same || item.qty as usize != b.qty {
+        return None;
+    }
+    Some(NewLine {
+        said,
+        qty: item.qty,
+        kind_name: source.kind_name.clone(),
+        each: b.each.clone(),
+    })
 }
 
 /// Draws Stock & Cut.
@@ -900,8 +1162,10 @@ pub fn show(ui: &mut Ui, cut: &mut StockCut, p: &Palette) -> Option<CutAction> {
                                 p,
                                 &format!(
                                     "Each part from a board or sheet you have; the cuts laid out \
-                                     with a {KERF_MM} mm saw kerf, offcuts of {USABLE_MM:.0} mm or \
-                                     more kept, and what is short to buy."
+                                     with a {} saw kerf, offcuts of {} or more kept, and what is \
+                                     short to buy.",
+                                    cut.rules.len(cut.rules.kerf_mm),
+                                    cut.rules.len(cut.rules.usable_mm)
                                 ),
                             );
                         });
@@ -942,7 +1206,11 @@ pub fn show(ui: &mut Ui, cut: &mut StockCut, p: &Palette) -> Option<CutAction> {
                     ui.add_space(10.0);
                     card(ui, p, |ui| cuts(ui, cut, p));
                     ui.add_space(10.0);
-                    card(ui, p, |ui| shopping(ui, cut, p));
+                    card(ui, p, |ui| {
+                        if let Some(a) = shopping(ui, cut, p) {
+                            action = Some(a);
+                        }
+                    });
                     ui.add_space(10.0);
                     card(ui, p, |ui| chosen = parts_table(ui, cut, p));
                 });
@@ -966,7 +1234,8 @@ fn meter(ui: &mut Ui, cut: &StockCut, p: &Palette) {
         ui.horizontal(|ui| {
             ui.add_sized(
                 vec2(330.0, 20.0),
-                egui::Label::new(RichText::new(s.one()).size(13.0).color(p.ink)).truncate(),
+                egui::Label::new(RichText::new(s.one(&cut.rules)).size(13.0).color(p.ink))
+                    .truncate(),
             );
             let (rect, _) = ui.allocate_exact_size(vec2(220.0, 12.0), Sense::hover());
             let share = (u.pieces.len() as f32 / u.of.max(1) as f32).clamp(0.0, 1.0);
@@ -1012,6 +1281,26 @@ fn meter(ui: &mut Ui, cut: &StockCut, p: &Palette) {
             ),
         );
     }
+    // What it costs: the stock it uses, and what is to buy (doc 20 §20.9).
+    let worth = cut.plan.stock_worth(&cut.sources);
+    let spend = cut.plan.to_spend();
+    if !worth.is_empty() || !spend.is_empty() {
+        let mut words = Vec::new();
+        if !worth.is_empty() {
+            words.push(format!(
+                "uses about {} of what you have",
+                money::say_totals(&worth)
+            ));
+        }
+        if !spend.is_empty() {
+            words.push(format!("about {} to buy", money::say_totals(&spend)));
+        }
+        ui.label(
+            RichText::new(format!("Cost: {}.", words.join("; ")))
+                .size(13.0)
+                .color(p.ink),
+        );
+    }
     if cut.sources.is_empty() {
         muted(
             ui,
@@ -1035,7 +1324,11 @@ fn parts_table(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<(String, Choi
             ui.end_row();
             for (part, from) in cut.plan.parts.iter().zip(&cut.plan.from) {
                 ui.label(RichText::new(&part.name).size(13.0).color(p.ink));
-                ui.label(RichText::new(part.words()).size(13.0).color(p.ink));
+                ui.label(
+                    RichText::new(part.words(&cut.rules))
+                        .size(13.0)
+                        .color(p.ink),
+                );
                 ui.label(
                     RichText::new(part.kind().map_or("not said", |k| k.name))
                         .size(13.0)
@@ -1047,7 +1340,7 @@ fn parts_table(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<(String, Choi
                 );
                 let now = from
                     .and_then(|i| cut.sources.get(i))
-                    .map_or("Buy it".to_string(), |s| fit_words(part, s));
+                    .map_or("Buy it".to_string(), |s| fit_words(part, s, &cut.rules));
                 egui::ComboBox::from_id_salt(("cut-from", &part.name))
                     .width(360.0)
                     .selected_text(now)
@@ -1057,7 +1350,7 @@ fn parts_table(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<(String, Choi
                                 continue;
                             }
                             if ui
-                                .selectable_label(*from == Some(i), fit_words(part, s))
+                                .selectable_label(*from == Some(i), fit_words(part, s, &cut.rules))
                                 .clicked()
                             {
                                 chosen = Some((part.name.clone(), Choice::From(s.key.clone())));
@@ -1077,11 +1370,11 @@ fn parts_table(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<(String, Choi
 }
 
 /// A line as a choice for a part: "pine board 38 × 89 mm, 914 mm long (rip it narrower)".
-fn fit_words(part: &Part, s: &Source) -> String {
+fn fit_words(part: &Part, s: &Source, rules: &Rules) -> String {
     let whose = if s.workshop { "" } else { ", this project's" };
     match fit(part, s) {
-        Some(Fit::Rip) => format!("{}{whose} (rip it narrower)", s.one()),
-        _ => format!("{}{whose}", s.one()),
+        Some(Fit::Rip) => format!("{}{whose} (rip it narrower)", s.one(rules)),
+        _ => format!("{}{whose}", s.one(rules)),
     }
 }
 
@@ -1098,7 +1391,12 @@ fn cuts(ui: &mut Ui, cut: &StockCut, p: &Palette) {
             continue;
         };
         ui.add_space(6.0);
-        ui.label(RichText::new(s.one()).size(13.0).strong().color(p.ink));
+        ui.label(
+            RichText::new(s.one(&cut.rules))
+                .size(13.0)
+                .strong()
+                .color(p.ink),
+        );
         let width = ui.available_width().min(900.0);
         match s.shape {
             Shape::Board { length, .. } => {
@@ -1166,7 +1464,7 @@ fn draw_piece(
         );
         x += 6.0;
     }
-    if board && piece.offcut >= USABLE_MM {
+    if board && piece.kept {
         let keep = Rect::from_min_max(
             egui::pos2(rect.right() - piece.offcut as f32 * scale, rect.top()),
             rect.right_bottom(),
@@ -1194,13 +1492,15 @@ fn draw_piece(
     painter.rect_stroke(rect, 4.0, Stroke::new(1.0, p.ink), egui::StrokeKind::Inside);
 }
 
-fn shopping(ui: &mut Ui, cut: &StockCut, p: &Palette) {
+fn shopping(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<CutAction> {
+    let mut action = None;
     heading(ui, p, "To buy");
     if cut.plan.buy.is_empty() {
         muted(ui, p, "Nothing: every part comes from what you have.");
-        return;
+        return None;
     }
-    for b in &cut.plan.buy {
+    for (i, b) in cut.plan.buy.iter().enumerate() {
+        let ordered = cut.ordered.contains(&b.what);
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("{} \u{d7} {}", b.qty, b.what))
@@ -1208,18 +1508,64 @@ fn shopping(ui: &mut Ui, cut: &StockCut, p: &Palette) {
                     .strong()
                     .color(p.ink),
             );
+            if let Some(each) = &b.each {
+                let paid = b
+                    .like
+                    .and_then(|i| cut.sources.get(i))
+                    .and_then(|s| s.price.as_ref().map(|m| (m, s)))
+                    .map(|(m, s)| format!("from the {} paid for {}", m.words(), s.one(&cut.rules)))
+                    .unwrap_or_default();
+                ui.label(
+                    RichText::new(format!(
+                        "about {} each, {}",
+                        each.words(),
+                        each.times(b.qty as f64).words()
+                    ))
+                    .size(13.0)
+                    .color(p.ink),
+                )
+                .on_hover_text(paid);
+            }
             ui.label(
                 RichText::new(format!("for {}", b.parts.join(", ")))
                     .size(13.0)
                     .color(p.muted),
             );
+            if ordered {
+                chip(ui, p, "on order");
+            }
+            let label = if ordered { "Not on order" } else { "On order" };
+            if ui.add(plain_button(p, label)).clicked() {
+                action = Some(CutAction::Order(b.what.clone()));
+            }
+            if bought_line(b, &cut.sources).is_some()
+                && ui
+                    .add(plain_button(p, "Bought"))
+                    .on_hover_text("It joins My workshop, with its price, and the cuts use it.")
+                    .clicked()
+            {
+                action = Some(CutAction::Bought(i));
+            }
         });
     }
     muted(
         ui,
         p,
-        "Prices and \u{201c}on order\u{201d} come with the next slice; nothing is looked up.",
+        "Prices are from what you paid for the same stock, scaled to the size bought; nothing is \
+         looked up. Add a price in My workshop to see one here.",
     );
+    action
+}
+
+/// A small word in a chip: a state, not an action.
+fn chip(ui: &mut Ui, p: &Palette, words: &str) {
+    Frame::new()
+        .fill(p.chip)
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(words).size(13.0).color(p.ink));
+        });
 }
 
 /// The doc 08 §8.4 dresser frame as a SolidCraft script: 4 posts 33 in, 8 front and back rails
@@ -1254,6 +1600,10 @@ pub fn frame_script() -> Value {
 mod tests {
     use super::*;
 
+    fn metric() -> Rules {
+        Rules::for_system(System::Metric)
+    }
+
     fn part(name: &str, size: [f64; 3], material: &str) -> Part {
         Part {
             name: name.into(),
@@ -1270,6 +1620,7 @@ mod tests {
             shape: Shape::Board { section, length },
             qty,
             workshop: true,
+            price: None,
         }
     }
 
@@ -1281,7 +1632,13 @@ mod tests {
             shape: Shape::Sheet { thickness, sides },
             qty,
             workshop: true,
+            price: None,
         }
+    }
+
+    fn priced(mut s: Source, text: &str) -> Source {
+        s.price = money::read(text);
+        s
     }
 
     const IN: f64 = 25.4;
@@ -1305,7 +1662,7 @@ mod tests {
     #[test]
     fn the_worked_example_cuts_the_frame_from_11_of_the_15_boards() {
         let rack = vec![board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 15)];
-        let plan = plan(frame_parts(), &rack, &BTreeMap::new());
+        let plan = plan(frame_parts(), &rack, &BTreeMap::new(), &metric());
         assert!(plan.from.iter().all(|f| *f == Some(0)));
         let u = &plan.uses[0];
         assert_eq!(u.pieces.len(), 11, "doc 08 §8.4: 11 of 15 boards");
@@ -1323,18 +1680,53 @@ mod tests {
         for piece in &u.pieces {
             for pair in piece.cuts.windows(2) {
                 let gap = pair[1].at - (pair[0].at + pair[0].length);
-                assert!((gap - KERF_MM).abs() < 1e-9, "{gap}");
+                assert!((gap - metric().kerf_mm).abs() < 1e-9, "{gap}");
             }
             let last = piece.cuts.last().unwrap();
             assert!(last.at + last.length <= piece.length + 1e-9);
         }
     }
 
+    /// In an inch project the plan is in doc 08's own words and numbers: a ⅛ in kerf, 6 in
+    /// keepers, three 11¾ in offcuts, 9.3% waste.
+    #[test]
+    fn an_inch_project_cuts_by_the_inch_and_says_so() {
+        let inches = Rules::for_system(System::Imperial);
+        let rack = vec![board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 15)];
+        let plan = plan(frame_parts(), &rack, &BTreeMap::new(), &inches);
+        let u = &plan.uses[0];
+        assert_eq!(u.pieces.len(), 11);
+        assert_eq!(u.keep.len(), 3);
+        assert!(
+            u.keep.iter().all(|k| (k - 11.75 * IN).abs() < 1e-6),
+            "{:?}",
+            u.keep
+        );
+        // Doc 08 §8.4: 36¾ in of true waste out of 396 in.
+        assert!((u.waste - 36.75 / 396.0).abs() < 1e-9, "{}", u.waste);
+        assert_eq!(
+            rack[0].one(&inches),
+            "pine board 1 1/2\" \u{d7} 3 1/2\", 36\" long"
+        );
+        assert_eq!(
+            plan.parts[0].words(&inches),
+            "1 1/2\" \u{d7} 3 1/2\" \u{d7} 33\""
+        );
+        assert_eq!(inches.len(inches.kerf_mm), "1/8\"");
+        assert_eq!(inches.len(inches.usable_mm), "6\"");
+        // Short of boards, what is bought is said in inches too.
+        let few = vec![board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 5)];
+        let short = super::plan(frame_parts(), &few, &BTreeMap::new(), &inches);
+        assert_eq!(short.buy[0].what, "pine board 1 1/2\" \u{d7} 3 1/2\", 8 ft");
+        assert_eq!(short.buy[0].like, Some(0));
+        assert!(matches!(short.buy[0].size, Some(Bought::Board { .. })));
+    }
+
     #[test]
     fn what_does_not_fit_is_bought_in_the_fewest_standard_boards() {
         // Only 5 boards: the 4 posts take 4, and 14 rails need more.
         let rack = vec![board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 5)];
-        let plan = plan(frame_parts(), &rack, &BTreeMap::new());
+        let plan = plan(frame_parts(), &rack, &BTreeMap::new(), &metric());
         let u = &plan.uses[0];
         assert_eq!(u.pieces.len(), 5);
         assert!(!u.short.is_empty());
@@ -1351,13 +1743,13 @@ mod tests {
             .iter()
             .find(|(_, w)| b.what.ends_with(w))
             .unwrap();
-        let total: f64 = u.short.len() as f64 * KERF_MM
+        let total: f64 = u.short.len() as f64 * metric().kerf_mm
             + frame_parts()
                 .iter()
                 .filter(|p| u.short.contains(&p.name))
                 .map(|p| p.size[2])
                 .sum::<f64>();
-        assert!(b.qty as f64 * length >= total - KERF_MM * b.qty as f64);
+        assert!(b.qty as f64 * length >= total - metric().kerf_mm * b.qty as f64);
         assert!(
             plan.meter(&rack)[0].ends_with("parts short"),
             "{:?}",
@@ -1426,7 +1818,7 @@ mod tests {
             "anything: the first that fits"
         );
         let rack = vec![board("w3", "Oak", TWO_BY_FOUR, 914.4, 2)];
-        let plan = plan(vec![walnut], &rack, &BTreeMap::new());
+        let plan = plan(vec![walnut], &rack, &BTreeMap::new(), &metric());
         assert_eq!(plan.from, [None]);
         assert_eq!(plan.buy.len(), 1);
         assert!(
@@ -1443,7 +1835,7 @@ mod tests {
             board("w2", "Pine", TWO_BY_FOUR, 2438.4, 1),
         ];
         let parts = vec![part("Leg", [38.1, 88.9, 800.0], "Pine")];
-        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None);
+        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None, metric());
         assert_eq!(cut.plan.from, [Some(0)]);
         cut.choose("Leg", Choice::From("w2".into()));
         assert_eq!(cut.plan.from, [Some(1)]);
@@ -1467,7 +1859,7 @@ mod tests {
             part("Shelf", [19.0, 280.0, 560.0], "Birch plywood"),
             part("Back", [19.0, 600.0, 1200.0], "Birch plywood"),
         ];
-        let plan = plan(parts, &ply, &BTreeMap::new());
+        let plan = plan(parts, &ply, &BTreeMap::new(), &metric());
         let u = &plan.uses[0];
         assert_eq!(u.pieces.len(), 1);
         // The back fills the sheet's width: the half sheet takes it alone; the rest is bought.
@@ -1484,7 +1876,7 @@ mod tests {
         );
         // On a full sheet, all four fit, and no two overlap.
         let full = vec![sheet("w1", "Birch plywood", 19.0, BUY_SHEET, 1)];
-        let plan = super::plan(plan.parts, &full, &BTreeMap::new());
+        let plan = super::plan(plan.parts, &full, &BTreeMap::new(), &metric());
         let cuts = &plan.uses[0].pieces[0].cuts;
         assert_eq!(cuts.len(), 4);
         for (i, a) in cuts.iter().enumerate() {
@@ -1537,21 +1929,128 @@ mod tests {
             part("Leg", [38.1, 88.9, 800.0], "Pine"),
             part("Arm", [38.1, 88.9, 300.0], "Pine"),
         ];
-        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None);
+        let mut cut = StockCut::new(1, parts, rack, BTreeMap::new(), None, metric());
         cut.choose("Arm", Choice::Buy);
         assert!(!cut.is_kept());
         let bytes = cut.keep();
         assert!(cut.is_kept());
-        let (choices, names) = read_plan(&bytes);
-        assert_eq!(names, ["Arm", "Leg"]);
-        assert_eq!(choices.get("Arm"), Some(&Choice::Buy));
-        assert_eq!(choices.get("Leg"), None, "auto is not a choice");
-        assert_eq!(read_plan(b"not json"), (BTreeMap::new(), Vec::new()));
+        let kept = read_plan(&bytes);
+        assert_eq!(kept.names, ["Arm", "Leg"]);
+        assert_eq!(kept.choices.get("Arm"), Some(&Choice::Buy));
+        assert_eq!(kept.choices.get("Leg"), None, "auto is not a choice");
+        assert!(kept.ordered.is_empty());
+        assert_eq!(read_plan(b"not json"), Kept::default());
+        // What is on order is kept with the plan, and read back.
+        let what = cut.plan.buy[0].what.clone();
+        cut.order(&what);
+        let kept = read_plan(&cut.keep());
+        assert!(kept.ordered.len() == 1 && kept.ordered.contains(&what));
+        cut.order(&what);
+        assert!(cut.ordered.is_empty(), "on order again: not any more");
         // A design with another part is a plan not kept for it.
         cut.plan
             .parts
             .push(part("Seat", [19.0, 300.0, 400.0], "Pine"));
         assert!(!cut.is_kept());
+    }
+
+    /// Short of boards: what is bought is priced from what one board cost, by length; the stock
+    /// used is worth what was paid for it.
+    #[test]
+    fn what_to_buy_is_priced_from_what_was_paid_for_the_same_stock() {
+        let inches = Rules::for_system(System::Imperial);
+        let rack = vec![priced(
+            board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 5),
+            "$3.40",
+        )];
+        let plan = plan(frame_parts(), &rack, &BTreeMap::new(), &inches);
+        let b = &plan.buy[0];
+        assert!(b.what.ends_with("8 ft"), "{}", b.what);
+        // An 8 ft board is 96/36 of a 3 ft one: $9.07 each.
+        let each = b.each.as_ref().unwrap();
+        assert_eq!(each.words(), "$9.07");
+        assert_eq!(
+            money::say_totals(&plan.to_spend()),
+            money::say(3.4 * 96.0 / 36.0 * b.qty as f64, "$")
+        );
+        assert_eq!(
+            money::say_totals(&plan.stock_worth(&rack)),
+            "$17.00",
+            "5 boards at $3.40"
+        );
+        // With no price, nothing is made up.
+        let bare = vec![board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 5)];
+        let plan = super::plan(frame_parts(), &bare, &BTreeMap::new(), &inches);
+        assert!(plan.buy[0].each.is_none());
+        assert!(plan.to_spend().is_empty() && plan.stock_worth(&bare).is_empty());
+    }
+
+    #[test]
+    fn a_sheet_bought_is_priced_by_its_area() {
+        let half = priced(
+            sheet("w1", "Birch plywood", 19.05, (609.6, 1219.2), 1),
+            "\u{a3}26",
+        );
+        let parts = vec![
+            part("Back", [19.0, 600.0, 1200.0], "Birch plywood"),
+            part("Side", [19.0, 300.0, 600.0], "Birch plywood"),
+        ];
+        let plan = plan(parts, &[half], &BTreeMap::new(), &metric());
+        let b = &plan.buy[0];
+        // A 1220 x 2440 sheet is about four of the 2 x 4 ft one: about £106.83.
+        let ratio = 1220.0 * 2440.0 / (609.6 * 1219.2);
+        assert_eq!(
+            b.each.as_ref().unwrap().words(),
+            money::say(26.0 * ratio, "\u{a3}")
+        );
+    }
+
+    /// "Bought" writes the line so quick-add reads it back as the same boards or sheets.
+    #[test]
+    fn a_thing_bought_is_written_as_a_line_quick_add_reads_back() {
+        let inches = Rules::for_system(System::Imperial);
+        let rack = vec![priced(
+            board("w1", "Pine", TWO_BY_FOUR, 36.0 * IN, 5),
+            "$3.40",
+        )];
+        let plan = plan(frame_parts(), &rack, &BTreeMap::new(), &inches);
+        let line = bought_line(&plan.buy[0], &rack).unwrap();
+        assert_eq!(line.said, format!("{} pine 2x4s, 8 foot", plan.buy[0].qty));
+        assert_eq!(line.kind_name, "Pine");
+        assert_eq!(line.each.as_ref().map(Money::words), Some("$9.07".into()));
+        let item = quick_add(&line.said);
+        let (a, c) = item.section_mm.unwrap();
+        assert!((a - TWO_BY_FOUR.0).abs() < 1e-9 && (c - TWO_BY_FOUR.1).abs() < 1e-9);
+        assert_eq!(item.qty as usize, plan.buy[0].qty);
+        // A sheet: "1 sheet 3/4\" birch plywood".
+        let ply = vec![sheet("w2", "Birch plywood", 19.05, (609.6, 1219.2), 1)];
+        let parts = vec![
+            part("Back", [19.0, 600.0, 1200.0], "Birch plywood"),
+            part("Side", [19.0, 300.0, 600.0], "Birch plywood"),
+        ];
+        let plan = super::plan(parts, &ply, &BTreeMap::new(), &inches);
+        let line = bought_line(&plan.buy[0], &ply).unwrap();
+        let item = quick_add(&line.said);
+        assert!(line.said.starts_with("1 sheet 3/4\""), "{}", line.said);
+        assert!(
+            (item.thickness_mm.unwrap() - 19.05).abs() < 0.01,
+            "{:?}",
+            item
+        );
+        // A section with no lumber name is not written: it is added by hand.
+        let odd = vec![board("w3", "Pine", (30.0, 70.0), 914.4, 1)];
+        let parts = vec![part("Leg", [30.0, 70.0, 800.0], "Pine"); 2];
+        let parts: Vec<Part> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut p)| {
+                p.name = format!("Leg {i}");
+                p
+            })
+            .collect();
+        let plan = super::plan(parts, &odd, &BTreeMap::new(), &metric());
+        assert_eq!(plan.buy.len(), 1);
+        assert_eq!(bought_line(&plan.buy[0], &odd), None);
     }
 
     #[test]
@@ -1566,7 +2065,10 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].size, [38.1, 88.9, 838.2]);
         assert_eq!(parts[0].material, "Pine");
-        assert_eq!(parts[0].words(), "38.1 \u{d7} 88.9 \u{d7} 838.2 mm");
+        assert_eq!(
+            parts[0].words(&metric()),
+            "38.1 \u{d7} 88.9 \u{d7} 838.2 mm"
+        );
         assert!(parts_from_measure(&json!({})).is_empty());
     }
 
