@@ -1,0 +1,74 @@
+# 21 Joinery v1
+
+Doc 14 P3 names joinery v1: butt, dado, rabbet, pocket screw, dowel and cam lock. Doc 06 §6.2 says
+each joint is a timeline feature between parts that knows the tool capabilities it needs, so the
+joint menu sorts by "you can do this"; doc 10 says each joint gives a build step ("cut a dado 6 mm
+deep for the bottom panel"). PM direction 2026-12-02: joinery v1 is next, finishing P3.
+
+This document is the plan, written so any part of it can be picked up (by Claude, or by Gordon and
+the Crew as a bounded module): what each joint is, how it is made from SolidCraft's own commands,
+its starting values, what it needs, and how the cut list and the build follow.
+
+## 21.1 What a joint is in MakerCAD
+
+- A joint is made between **two parts that touch**: the part that is **let in** or fastened (a
+  shelf, a rail) and the part it **goes into** (a side, a leg). The person picks the two (on the
+  view, or by name); MakerCAD finds where they touch from their boxes and names the joint from that.
+- It is **one undo step** named after the joint ("Dado"), its sizes are **named sizes** ("dado",
+  "dado2") that "Change a size" changes in place, and it shows on the timeline.
+- It asks only what it cannot work out, each with a default (doc 19 S10.4, S10.6), and shows the
+  joint before Enter (S10.3).
+- It changes the parts' real sizes where it should (a shelf let into a dado is longer by the dado's
+  depth), so **the cut list follows with no extra work**: Stock & Cut measures the parts.
+- Parts that do not touch are refused with what to do ("Move the shelf against the side first").
+
+## 21.2 The joints, how each is made, and what it needs
+
+Starting values are the usual ones (not sourced to a standard; the hardware's own sheet wins), in
+the project's system (D34), and every one can be changed.
+
+| Joint | Made from SolidCraft's commands | Starting values | Needs (doc 04 capabilities) |
+|---|---|---|---|
+| **Dado** (a groove across the middle of a part, a shelf in it) | `solid.press_pull` the let-in part's end face into the other part by the depth, then `solid.combine` cut the other part with it, keeping it: the groove is exactly the part's size | depth one third of the part it goes into (rounded to the grid) | a router, a table saw with a dado stack, or a saw and chisel (`cut.groove`) |
+| **Rabbet** (the same at a part's edge, open on one side) | the same two commands; it is a rabbet because the let-in part meets the other at its edge | depth half the part it goes into | as a dado |
+| **Butt** (end against face, fastened) | no change to the parts; the fasteners are holes (`solid.hole`: clearance through the outer part, pilot into the end of the other) | 2 screws, 4 mm (#8), 25 mm (1 in) from each edge | a drill (`drill.hole`), a screwdriver (`join.screw`) |
+| **Dowel** | `solid.cylinder` with `operation: cut` into both parts, centred on where they touch | diameter half the thinner part (8 mm in 18 mm stock, 3/8 in in 3/4 in), 30 mm (1 1/4 in) long, 2 for a joint under 150 mm wide, then one each 100 to 150 mm | a drill and a dowel jig (`join.dowel`) |
+| **Pocket screw** | a pocket: `solid.hole` stepped (9.5 mm / 3/8 in counterbore, pilot) along a direction 15 degrees from the face of the part with the pocket | 2 pockets, 150 mm (6 in) apart at most, screw length from the stock (32 mm / 1 1/4 in for 18 to 19 mm) | a pocket-hole jig (`drill.pocket`) |
+| **Cam lock** (knock-down, doc 13) | the cam's housing `solid.hole` in the face of one part (15 mm, 13 mm deep, 34 mm from its edge) and the bolt's hole `solid.hole` in the end of the other (8 mm) | as the usual 15 mm cam and its bolt | a drill with a 15 mm Forstner bit |
+
+The joint menu lists all six and sorts the ones the workshop's tools can make first, saying why
+("With your router"), as doc 06 asks; one the tools cannot make stays listed, last, with what it needs.
+
+## 21.3 Finding where two parts touch
+
+From each part's box (`document.inspect`, measured): two boxes touch when, along one axis, one
+box's face lies on the other's (within 0.01 mm) and they overlap across the other two axes. The
+touching face of the let-in part is where its end is pushed from. A **dado** is when that face lands
+inside the other part's face; a **rabbet** is when it reaches the other part's edge across its thin
+side. Parts drawn already overlapping are refused for now ("These two parts overlap: make the joint
+from parts that touch"), as are parts that are not boxes on that face.
+
+## 21.4 The cut list and the build
+
+- **Stock & Cut** needs nothing new for a dado or a rabbet: the let-in part is longer by the depth,
+  and its box says so. Dowels, screws and cam locks are hardware: they go on the shopping list as
+  their own lines (a later step: hardware in the workshop, doc 20).
+- **The build** (P5, doc 10): each joint gives a step from its maker words ("Cut a dado 6 mm deep
+  across the side for the shelf"), after the parts are cut and before they are assembled; the step
+  says which tool, from the workshop's.
+- **Sancho and the Findings** (later): a dado deeper than half the part, a dowel thicker than half,
+  a screw too long for the stock, are facts on the panel and the Findings, never Sancho's speech
+  (D32).
+
+## 21.5 Order of building
+
+1. **Dado and rabbet** (one command, "Dado or rabbet", its button "Let it in", named by where the parts meet). *Built 2026-12-02* (STATUS.md, `docs/screens/2026-12-02-dado.png`): picked by name for now, not yet by clicking the parts.
+2. **Dowels** (holes across the joint in both parts).
+3. **Butt with screws** and **pocket screws** (holes; the pocket's angle).
+4. **Cam lock**.
+5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;
+   maker words on the timeline.
+
+**For the Crew**: the starting values in §21.2 as one table-driven function (two parts' sizes and a
+joint kind in; the joint's sizes and each part's change out, in the project's system), with hidden
+tests from the table, is a bounded module (see HANDOFF.md).

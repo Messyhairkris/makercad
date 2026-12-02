@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round|bevel [--on top|front|right|back|left]] [--fit]]
+//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--shelf] [--tool outline|circle|solid|sizes|hole|round|bevel|dado [--on top|front|right|back|left]] [--fit]]
 //!          [--frame [--copies N] [--saw NAME] [--cutting]] [--inches] [--marking edge|corner|face|space] [--roll N]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
@@ -63,6 +63,7 @@ struct Args {
     blank: bool,
     frame: bool,
     inches: bool,
+    shelf: bool,
     journey: usize,
     tool: Option<mk_desktop::tools::Tool>,
     on: Option<mk_desktop::design::Side>,
@@ -105,6 +106,7 @@ fn parse_args() -> Result<Args, String> {
         blank: false,
         frame: false,
         inches: false,
+        shelf: false,
         journey: 0,
         tool: None,
         on: None,
@@ -170,6 +172,7 @@ fn parse_args() -> Result<Args, String> {
             "--blank" => a.blank = true,
             "--frame" => a.frame = true,
             "--inches" => a.inches = true,
+            "--shelf" => a.shelf = true,
             "--journey" => {
                 let v = value()?;
                 let n: usize = v.parse().map_err(|_| format!("--journey STEPS, not {v}"))?;
@@ -187,6 +190,7 @@ fn parse_args() -> Result<Args, String> {
                     "hole" => mk_desktop::tools::Tool::Hole,
                     "round" => mk_desktop::tools::Tool::Round,
                     "bevel" => mk_desktop::tools::Tool::Bevel,
+                    "dado" | "rabbet" => mk_desktop::tools::Tool::LetIn,
                     "circle" => mk_desktop::tools::Tool::Circle,
                     "shape" => mk_desktop::tools::Tool::Shape,
                     "intent" => mk_desktop::tools::Tool::Intent,
@@ -195,7 +199,7 @@ fn parse_args() -> Result<Args, String> {
                     _ => {
                         return Err(format!(
                             "--tool intent, space, outline, circle, shape, solid, material, sizes, \
-                             hole, round or bevel, not {v}"
+                             hole, round, bevel or dado, not {v}"
                         ))
                     }
                 });
@@ -358,6 +362,7 @@ fn main() {
         blank: args.blank,
         frame: args.frame,
         inches: args.inches,
+        shelf: args.shelf,
         journey: args.journey,
         tool: args.tool,
         on: args.on,

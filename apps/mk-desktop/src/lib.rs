@@ -107,6 +107,9 @@ pub struct Launch {
     pub frame: bool,
     /// With `blank`: an unsaved project measured in inches (`--inches`, for screenshots).
     pub inches: bool,
+    /// With `blank`: a side and a shelf against it, to let one into the other (`--shelf`, for
+    /// screenshots of joinery, doc 21).
+    pub shelf: bool,
     /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
     /// 2: the outline made solid) (`--journey N`).
     pub journey: usize,
@@ -453,10 +456,16 @@ impl MakerApp {
             let (w, d, h) = tools::defaults(system);
             if let Some(design) = app.design.as_mut() {
                 let mut steps = Vec::new();
-                if app.launch.journey >= 1 {
+                if app.launch.shelf {
+                    steps.push(design.draw_outline((0.0, 0.0), 18.0, 300.0));
+                    steps.push(design.make_solid(400.0));
+                    let up = design::Plane::level(200.0);
+                    steps.push(design.draw_outline_at((209.0, 0.0), 400.0, 300.0, &up));
+                    steps.push(design.make_solid_as(18.0, design::Pull::NewPart));
+                } else if app.launch.journey >= 1 {
                     steps.push(design.draw_outline((0.0, 0.0), w, d));
                 }
-                if app.launch.journey >= 2 {
+                if app.launch.journey >= 2 && !app.launch.shelf {
                     steps.push(design.make_solid(app.launch.high.unwrap_or(h)));
                 }
                 for e in steps.into_iter().filter_map(Result::err) {
@@ -1048,6 +1057,10 @@ impl MakerApp {
                         tools::Tool::Bevel => {
                             design.top().map(|top| tools::TaskPanel::bevel(top, system))
                         }
+                        tools::Tool::LetIn => {
+                            let parts = design.part_boxes();
+                            (parts.len() > 1).then(|| tools::TaskPanel::let_in(parts, system))
+                        }
                         tools::Tool::Space => Some(tools::TaskPanel::space(
                             design.space,
                             design.extent(),
@@ -1088,6 +1101,7 @@ impl MakerApp {
                                 tools::Tool::Hole => "A hole goes into a part",
                                 tools::Tool::Material => "Saying what it's made of needs a part",
                                 tools::Tool::Bevel => "Bevelling needs a part",
+                                tools::Tool::LetIn => "A dado or a rabbet needs two parts",
                                 _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
@@ -1827,6 +1841,7 @@ impl MakerApp {
                                 }
                                 tools::Tool::Shape => corner_click(design, task, &view),
                                 tools::Tool::Solid
+                                | tools::Tool::LetIn
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
                                 | tools::Tool::Material
@@ -2088,6 +2103,11 @@ impl MakerApp {
                 distance_mm,
                 picked,
             } => design.bevel(edges, distance_mm, &picked),
+            tools::Outcome::LetIn {
+                inner,
+                outer,
+                depth_mm,
+            } => design.let_in(&inner, &outer, depth_mm),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,

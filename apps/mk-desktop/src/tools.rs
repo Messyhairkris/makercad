@@ -16,7 +16,10 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::{edge_segments, Edges, PickedEdge, Plane, Pull, Side, Size, Top};
+use crate::design::{
+    contact, edge_segments, Contact, Edges, LetIn, PartBox, PickedEdge, Plane, Pull, Side, Size,
+    Top,
+};
 use crate::drafting;
 use crate::hatch;
 use crate::materials::{self, Kind};
@@ -44,6 +47,8 @@ pub enum Tool {
     Round,
     /// Take the part's edges off at a slant (a chamfer).
     Bevel,
+    /// Let one part into another it touches: a dado or a rabbet (doc 21).
+    LetIn,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -70,6 +75,7 @@ impl Tool {
             Tool::Hole => crate::design::HOLE_LABEL,
             Tool::Round => crate::design::ROUND_LABEL,
             Tool::Bevel => crate::design::BEVEL_LABEL,
+            Tool::LetIn => "Dado or rabbet",
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
@@ -93,6 +99,7 @@ impl Tool {
             Tool::Hole => "Drill it",
             Tool::Round => "Round it",
             Tool::Bevel => "Bevel it",
+            Tool::LetIn => "Let it in",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -126,6 +133,11 @@ impl Tool {
             Tool::Bevel => {
                 "Take the edges off at a slant, as a block plane or a sanding block would. Pick \
                  which edges, or click them on the part, and how far back from the edge."
+            }
+            Tool::LetIn => {
+                "Let one part into another it touches, as a shelf into a side: a groove is cut \
+                 exactly its size and it goes in by the depth. Across the middle it is a dado, \
+                 at the edge a rabbet."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -184,6 +196,12 @@ pub enum Outcome {
         edges: Edges,
         distance_mm: f64,
         picked: Vec<PickedEdge>,
+    },
+    /// Let the part `inner` into the part `outer` this deep (mm): a dado or a rabbet.
+    LetIn {
+        inner: String,
+        outer: String,
+        depth_mm: f64,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
     Circle {
@@ -261,6 +279,9 @@ pub struct TaskPanel {
     pub kind: Option<&'static Kind>,
     pub search_text: String,
     pub volume_mm3: Option<f64>,
+    /// "Dado or rabbet": the parts' boxes, and which two (the one let in, the one it goes into).
+    pub parts: Vec<PartBox>,
+    pub pair: (usize, usize),
 }
 
 /// What a material panel says with no part.
@@ -340,6 +361,24 @@ const NOTHING_TO_ROUND: &str =
 /// What a bevel panel says with no part.
 const NOTHING_TO_BEVEL: &str =
     "There is no part to bevel yet: draw the outline and make it solid first.";
+
+/// What a dado or rabbet panel says without two parts that touch.
+const NOTHING_TO_LET_IN: &str =
+    "A dado or a rabbet needs two parts that touch: make a second part against the first.";
+
+/// The depth a dado or a rabbet starts with (doc 21 §21.2): a third of the part it goes into for
+/// a dado, half for a rabbet, rounded down to 0.5 mm or a sixteenth of an inch.
+pub fn let_in_default(c: &Contact, system: System) -> f64 {
+    let share = match c.kind {
+        LetIn::Dado => 3.0,
+        LetIn::Rabbet => 2.0,
+    };
+    let step = match system {
+        System::Metric => 0.5,
+        System::Imperial => 25.4 / 16.0,
+    };
+    ((c.thick / share / step + 1e-9).floor() * step).max(step)
+}
 
 /// The circle a drag from `a` (its middle) to `b` (mm on the bench top) draws: its middle
 /// snapped to `step`, and its diameter, twice the snapped distance, never less than two steps.
@@ -455,6 +494,52 @@ impl TaskPanel {
             kind: None,
             search_text: String::new(),
             volume_mm3: None,
+            parts: Vec::new(),
+            pair: (0, 0),
+        }
+    }
+
+    /// "Dado or rabbet" among `parts`: the first two that touch the right way round, let in by
+    /// the depth a joint of that kind starts with.
+    pub fn let_in(parts: Vec<PartBox>, system: System) -> Self {
+        let mut panel = Self::with_rows(Tool::LetIn, system, &[]);
+        let n = parts.len();
+        panel.parts = parts;
+        let first = (0..n)
+            .flat_map(|i| (0..n).map(move |j| (i, j)))
+            .find(|&(i, j)| i != j && contact(&panel.parts[i], &panel.parts[j]).is_ok());
+        panel.pair = first.unwrap_or((usize::from(n > 1), 0));
+        if n > 1 {
+            panel.rows = vec![Row {
+                name: "depth".into(),
+                label: "How deep".into(),
+                text: String::new(),
+                was_mm: 0.0,
+            }];
+            panel.choose(panel.pair);
+        }
+        panel
+    }
+
+    /// Where the two parts chosen touch, or why they cannot be joined; `None` without two.
+    pub fn contact(&self) -> Option<Result<Contact, String>> {
+        let (inner, outer) = self.pair;
+        if inner == outer {
+            return Some(Err("Choose two different parts.".into()));
+        }
+        Some(contact(self.parts.get(inner)?, self.parts.get(outer)?))
+    }
+
+    /// Chooses the part let in and the part it goes into, and starts the depth again from what
+    /// that joint starts with.
+    pub fn choose(&mut self, pair: (usize, usize)) {
+        self.pair = pair;
+        self.refused = None;
+        if let (Some(Ok(c)), Some(row)) = (self.contact(), self.rows.first_mut()) {
+            let mm = let_in_default(&c, self.system);
+            row.text = system::show(mm, self.system);
+            row.was_mm = mm;
+            row.label = format!("How deep the {} goes", c.kind.words().to_lowercase());
         }
     }
 
@@ -659,6 +744,43 @@ impl TaskPanel {
         ui.add_space(4.0);
     }
 
+    /// "Dado or rabbet": which part is let in, which it goes into, and what joint that makes.
+    fn let_in_choices(&mut self, ui: &mut Ui, p: &Palette) {
+        let names: Vec<String> = self.parts.iter().map(|b| b.name.clone()).collect();
+        let mut pair = self.pair;
+        for (label, which, salt) in [
+            ("Let in", 0, "let-in-inner"),
+            ("Goes into", 1, "let-in-outer"),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).size(11.0).strong().color(p.ink));
+                let at = if which == 0 { &mut pair.0 } else { &mut pair.1 };
+                egui::ComboBox::from_id_salt(salt)
+                    .selected_text(names.get(*at).cloned().unwrap_or_default())
+                    .show_ui(ui, |ui| {
+                        for (i, name) in names.iter().enumerate() {
+                            ui.selectable_value(at, i, name);
+                        }
+                    });
+            });
+        }
+        if pair != self.pair {
+            self.choose(pair);
+        }
+        let said = match self.contact() {
+            Some(Ok(c)) => format!(
+                "A {} in {} for {}.",
+                c.kind.words().to_lowercase(),
+                names[self.pair.1],
+                names[self.pair.0]
+            ),
+            Some(Err(why)) => why,
+            None => NOTHING_TO_LET_IN.into(),
+        };
+        ui.label(RichText::new(said).size(11.0).color(p.muted));
+        ui.add_space(4.0);
+    }
+
     /// Whether a click on the part picks an edge: a round-over or a bevel set to "The ones I
     /// click".
     pub fn picks_edges(&self) -> bool {
@@ -841,6 +963,7 @@ impl TaskPanel {
             | Tool::Hole
             | Tool::Round
             | Tool::Bevel
+            | Tool::LetIn
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -1018,6 +1141,22 @@ impl TaskPanel {
                 },
             }),
             (Tool::Bevel, _) => Err(NOTHING_TO_BEVEL.into()),
+            (Tool::LetIn, [depth]) => match self.contact() {
+                Some(Ok(c)) if *depth >= c.thick => Err(format!(
+                    "A {} {} deep would go through it: the part it goes into is {} thick.",
+                    c.kind.words().to_lowercase(),
+                    system::show(*depth, self.system),
+                    system::show(c.thick, self.system)
+                )),
+                Some(Ok(_)) => Ok(Outcome::LetIn {
+                    inner: self.parts[self.pair.0].name.clone(),
+                    outer: self.parts[self.pair.1].name.clone(),
+                    depth_mm: *depth,
+                }),
+                Some(Err(why)) => Err(why),
+                None => Err(NOTHING_TO_LET_IN.into()),
+            },
+            (Tool::LetIn, _) => Err(NOTHING_TO_LET_IN.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1109,6 +1248,9 @@ impl TaskPanel {
                 ui.label(RichText::new(said).size(11.0).color(p.muted));
             }
             ui.add_space(4.0);
+        }
+        if self.tool == Tool::LetIn && self.parts.len() > 1 {
+            self.let_in_choices(ui, p);
         }
         if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
             self.hole_choices(ui, p);
@@ -1211,6 +1353,7 @@ impl TaskPanel {
                 Tool::Hole => NOTHING_TO_DRILL,
                 Tool::Round => NOTHING_TO_ROUND,
                 Tool::Bevel => NOTHING_TO_BEVEL,
+                Tool::LetIn => NOTHING_TO_LET_IN,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -1572,6 +1715,44 @@ pub fn paint_preview(
             }
         }
     }
+    // A dado or rabbet: the groove's box where it will be cut, and its depth on a leader.
+    if let (Tool::LetIn, Ok(Outcome::LetIn { depth_mm, .. }), Some(Ok(c))) =
+        (panel.tool, panel.outcome(), panel.contact())
+    {
+        let k = c.axis;
+        let deep = |q: [f64; 3]| {
+            let mut q = q;
+            q[k] += c.toward * depth_mm;
+            q
+        };
+        let others = [(k + 1) % 3, (k + 2) % 3];
+        let corner = |a: bool, b: bool| {
+            let mut q = c.lo;
+            q[others[0]] = if a { c.hi[others[0]] } else { c.lo[others[0]] };
+            q[others[1]] = if b { c.hi[others[1]] } else { c.lo[others[1]] };
+            q
+        };
+        let ring = [
+            corner(false, false),
+            corner(true, false),
+            corner(true, true),
+            corner(false, true),
+        ];
+        let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+        let at = |q: [f64; 3]| to_screen((q[0], q[1], q[2]));
+        for i in 0..4 {
+            let (a, b) = (ring[i], ring[(i + 1) % 4]);
+            for (a, b) in [(a, b), (deep(a), deep(b)), (a, deep(a))] {
+                if let (Some(a), Some(b)) = (at(a), at(b)) {
+                    painter.line_segment([a, b], heavy);
+                }
+            }
+        }
+        if let Some(tip) = at(deep(corner(true, true))) {
+            let note = format!("{} {}", size(depth_mm), c.kind.words().to_lowercase());
+            drafting::leader(painter, p, tip, &note, &mut placed);
+        }
+    }
     let treated = match panel.outcome() {
         Ok(Outcome::Round {
             edges,
@@ -1632,6 +1813,54 @@ pub fn show_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Dado or rabbet" finds the shelf against the side and starts the dado a third deep (6 mm
+    /// in an 18 mm side, 1/4 in in a 3/4 in one), a rabbet half deep; a depth through the side is
+    /// refused with both sizes, and one part alone has nothing to let in.
+    #[test]
+    fn a_dado_panel_finds_the_parts_and_starts_a_third_deep() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::let_in(vec![side.clone(), shelf], System::Metric);
+        assert_eq!(panel.pair, (1, 0), "the shelf into the side");
+        assert_eq!(panel.rows[0].text, "6 mm");
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::LetIn {
+                inner: "Shelf".into(),
+                outer: "Side".into(),
+                depth_mm: 6.0
+            })
+        );
+        panel.rows[0].text = "18 mm".into();
+        let through = panel.outcome().unwrap_err();
+        assert!(
+            through.contains("would go through") && through.contains("18 mm thick"),
+            "{through}"
+        );
+
+        let inch_side = b("Side", [-9.525, -150.0, 0.0], [9.525, 150.0, 400.0]);
+        let inch_shelf = b("Shelf", [9.525, -150.0, 200.0], [409.525, 150.0, 218.0]);
+        let inches = TaskPanel::let_in(vec![inch_side, inch_shelf], System::Imperial);
+        assert_eq!(inches.rows[0].text, "1/4\"");
+
+        let low = b("Shelf", [9.0, -150.0, 0.0], [409.0, 150.0, 18.0]);
+        let rabbet = TaskPanel::let_in(vec![side.clone(), low], System::Metric);
+        assert_eq!(rabbet.rows[0].text, "9 mm");
+        assert!(
+            rabbet.rows[0].label.contains("rabbet"),
+            "{}",
+            rabbet.rows[0].label
+        );
+
+        let one = TaskPanel::let_in(vec![side], System::Metric);
+        assert_eq!(one.outcome(), Err(NOTHING_TO_LET_IN.to_string()));
+    }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {
         panel.rows.iter().map(|r| r.text.as_str()).collect()

@@ -971,6 +971,83 @@ impl Design {
         )
     }
 
+    /// The shown parts' boxes, in the design's order (`document.inspect`, measured; it changes
+    /// nothing).
+    pub fn part_boxes(&mut self) -> Vec<PartBox> {
+        let Ok(inspected) = self.session.execute(
+            "document.inspect",
+            &serde_json::json!({"measure": true, "timeline": false}),
+        ) else {
+            return Vec::new();
+        };
+        let corner = |b: &Value, key: &str| -> Option<[f64; 3]> {
+            let c = b.get("bbox")?.get(key)?.as_array()?;
+            Some([
+                c.first()?.as_f64()?,
+                c.get(1)?.as_f64()?,
+                c.get(2)?.as_f64()?,
+            ])
+        };
+        inspected
+            .get("bodies")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|b| b.get("visible").and_then(Value::as_bool) == Some(true))
+            .filter_map(|b| {
+                Some(PartBox {
+                    name: b.get("name")?.as_str()?.to_string(),
+                    lo: corner(b, "min")?,
+                    hi: corner(b, "max")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Lets the part `inner` into the part `outer` it touches (doc 21): its touching end is pushed
+    /// `depth_mm` into `outer` (`solid.press_pull`), and `outer` is cut where they then overlap,
+    /// `inner` kept (`solid.combine`), so the groove is exactly `inner`'s size and `inner` is longer
+    /// by the depth. A dado or a rabbet by where they meet ([`contact`]), one undo step named after it,
+    /// the depth a named size ("dado", "rabbet"). Parts that do not touch, or a depth as thick as
+    /// `outer`, are refused with why.
+    pub fn let_in(&mut self, inner: &str, outer: &str, depth_mm: f64) -> Result<(), String> {
+        let boxes = self.part_boxes();
+        let find = |name: &str| {
+            boxes
+                .iter()
+                .find(|b| b.name == name)
+                .ok_or_else(|| format!("There is no part called {name}."))
+        };
+        let c = contact(find(inner)?, find(outer)?)?;
+        if depth_mm <= 0.0 || depth_mm >= c.thick {
+            return Err(format!(
+                "A {} {depth_mm} mm deep would go through {outer}, which is {} mm thick.",
+                c.kind.words().to_lowercase(),
+                c.thick
+            ));
+        }
+        let name = free_name(&self.size_names(), c.kind.size_name());
+        self.run_group(
+            c.kind.words(),
+            &[
+                size_param(&name, depth_mm, c.kind.note()),
+                (
+                    "solid.press_pull",
+                    serde_json::json!({ "face": c.face, "distance": name, "body": inner }),
+                ),
+                (
+                    "solid.combine",
+                    serde_json::json!({
+                        "target": outer,
+                        "tools": [inner],
+                        "operation": "cut",
+                        "keep_tools": true
+                    }),
+                ),
+            ],
+        )
+    }
+
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
     /// point halfway along it, which picks it. A closed edge (a circle) starts where it ends.
     pub fn edges_of(&mut self, body: &str) -> Vec<PickedEdge> {
@@ -2045,6 +2122,136 @@ pub const ROUND_LABEL: &str = "Round over";
 /// What a bevel is called, as an undo step and a panel heading.
 pub const BEVEL_LABEL: &str = "Bevel";
 
+/// A part's box (mm): its name, its least corner and its greatest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartBox {
+    pub name: String,
+    pub lo: [f64; 3],
+    pub hi: [f64; 3],
+}
+
+/// How one part is let into another (doc 21): a dado across the middle of its face, or a rabbet
+/// at its edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LetIn {
+    Dado,
+    Rabbet,
+}
+
+impl LetIn {
+    /// Its name, as an undo step and on the panel.
+    pub fn words(self) -> &'static str {
+        match self {
+            LetIn::Dado => "Dado",
+            LetIn::Rabbet => "Rabbet",
+        }
+    }
+
+    /// The named size its depth is kept as.
+    pub fn size_name(self) -> &'static str {
+        match self {
+            LetIn::Dado => "dado",
+            LetIn::Rabbet => "rabbet",
+        }
+    }
+
+    /// What its named size measures, in a maker's words.
+    pub fn note(self) -> &'static str {
+        match self {
+            LetIn::Dado => "How deep the dado goes",
+            LetIn::Rabbet => "How deep the rabbet goes",
+        }
+    }
+}
+
+/// Where a let-in part meets the part it goes into.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contact {
+    /// The axis they meet along (0 x, 1 y, 2 z), and which way the let-in part goes into the other
+    /// (+1 or -1).
+    pub axis: usize,
+    pub toward: f64,
+    /// The middle of the let-in part's face that touches the other (mm): where it is pushed from.
+    pub face: [f64; 3],
+    /// Where they touch on that face: its least and greatest corner (mm).
+    pub lo: [f64; 3],
+    pub hi: [f64; 3],
+    /// How thick the part it goes into is, along the axis (mm).
+    pub thick: f64,
+    pub kind: LetIn,
+}
+
+/// Two faces within this of each other touch (mm).
+const TOUCH: f64 = 0.01;
+
+/// Where `inner` touches `outer`, from their boxes (doc 21 §21.3): along one axis a face of each
+/// lies on the other's, and they overlap across the other two. `inner`'s face must lie within
+/// `outer`'s (a shelf's end within a side's face), which says which way round they go. A rabbet
+/// when the place they touch reaches `outer`'s edge across its thin side, else a dado. Parts that
+/// overlap, do not touch, or go the other way round, are refused with what to do.
+pub fn contact(inner: &PartBox, outer: &PartBox) -> Result<Contact, String> {
+    let overlap = |k: usize| inner.lo[k] < outer.hi[k] - TOUCH && inner.hi[k] > outer.lo[k] + TOUCH;
+    if (0..3).all(overlap) {
+        return Err(format!(
+            "{} and {} overlap: make the joint from parts that touch.",
+            inner.name, outer.name
+        ));
+    }
+    for k in 0..3 {
+        let others = [(k + 1) % 3, (k + 2) % 3];
+        if !others.iter().all(|&j| overlap(j)) {
+            continue;
+        }
+        let toward = if (inner.hi[k] - outer.lo[k]).abs() <= TOUCH {
+            1.0
+        } else if (inner.lo[k] - outer.hi[k]).abs() <= TOUCH {
+            -1.0
+        } else {
+            continue;
+        };
+        let within = others
+            .iter()
+            .all(|&j| inner.lo[j] >= outer.lo[j] - TOUCH && inner.hi[j] <= outer.hi[j] + TOUCH);
+        if !within {
+            return Err(format!(
+                "{}'s end is bigger than where it meets {}: let {} into {} instead.",
+                inner.name, outer.name, outer.name, inner.name
+            ));
+        }
+        let plane = if toward > 0.0 {
+            inner.hi[k]
+        } else {
+            inner.lo[k]
+        };
+        let (mut lo, mut hi, mut face) = ([plane; 3], [plane; 3], [plane; 3]);
+        for &j in &others {
+            lo[j] = inner.lo[j].max(outer.lo[j]);
+            hi[j] = inner.hi[j].min(outer.hi[j]);
+            face[j] = (inner.lo[j] + inner.hi[j]) / 2.0;
+        }
+        let thin = if hi[others[0]] - lo[others[0]] <= hi[others[1]] - lo[others[1]] {
+            others[0]
+        } else {
+            others[1]
+        };
+        let at_edge = (lo[thin] - outer.lo[thin]).abs() <= TOUCH
+            || (hi[thin] - outer.hi[thin]).abs() <= TOUCH;
+        return Ok(Contact {
+            axis: k,
+            toward,
+            face,
+            lo,
+            hi,
+            thick: outer.hi[k] - outer.lo[k],
+            kind: if at_edge { LetIn::Rabbet } else { LetIn::Dado },
+        });
+    }
+    Err(format!(
+        "{} does not touch {}: move it against it first.",
+        inner.name, outer.name
+    ))
+}
+
 /// The points that name `which` edges of the part whose box is `top` to the kernel (each edge's
 /// middle): the box's edge set, or the edges clicked. None picked is refused.
 fn edge_points(top: &Top, which: Edges, picked: &[PickedEdge]) -> Result<Vec<[f64; 3]>, String> {
@@ -3059,6 +3266,90 @@ mod tests {
             d.round_over(Edges::Picked, 5.0, &[]).is_err(),
             "nothing picked, nothing rounded"
         );
+    }
+
+    /// Boxes that touch face to face: a shelf against the middle of a side is a dado, against its
+    /// bottom edge a rabbet; parts apart or overlapping are refused.
+    #[test]
+    fn where_two_parts_touch_names_the_joint() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let c = contact(&shelf, &side).expect("touching");
+        assert_eq!((c.axis, c.toward, c.kind), (0, -1.0, LetIn::Dado));
+        assert_eq!(c.face, [9.0, 0.0, 209.0]);
+        assert_eq!((c.lo, c.hi), ([9.0, -150.0, 200.0], [9.0, 150.0, 218.0]));
+        assert!((c.thick - 18.0).abs() < 1e-9);
+        let low = b("Shelf", [9.0, -150.0, 0.0], [409.0, 150.0, 18.0]);
+        assert_eq!(contact(&low, &side).expect("touching").kind, LetIn::Rabbet);
+        let apart = b("Shelf", [20.0, -150.0, 200.0], [420.0, 150.0, 218.0]);
+        assert!(contact(&apart, &side)
+            .unwrap_err()
+            .contains("does not touch"));
+        let into = b("Shelf", [0.0, -150.0, 200.0], [400.0, 150.0, 218.0]);
+        assert!(contact(&into, &side).unwrap_err().contains("overlap"));
+        let other_way = contact(&side, &shelf).unwrap_err();
+        assert!(
+            other_way.contains("let Shelf into Side instead"),
+            "{other_way}"
+        );
+    }
+
+    /// A shelf let into a side 6 mm: the side loses the groove (6 x 300 x 18 mm), the shelf grows
+    /// by as much and is 6 mm longer on the cut list, one undo step "Dado" sized by "dado".
+    #[test]
+    fn a_shelf_let_into_a_side_is_a_dado_and_grows_by_its_depth() {
+        let body_volume = |d: &mut Design, name: &str| -> f64 {
+            let inspected = d
+                .execute(
+                    "document.inspect",
+                    &serde_json::json!({"measure": true, "timeline": false}),
+                )
+                .expect("inspects");
+            inspected["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == name)
+                .and_then(|b| b["volume_mm3"].as_f64())
+                .unwrap_or_else(|| panic!("{name}: {inspected}"))
+        };
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        let boxes = d.part_boxes();
+        assert_eq!(boxes.len(), 2, "{boxes:?}");
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        assert_eq!(
+            contact(&boxes[1], &boxes[0]).expect("touching").kind,
+            LetIn::Dado
+        );
+        let through = d.let_in(&shelf, &side, 18.0).unwrap_err();
+        assert!(through.contains("would go through"), "{through}");
+        let whole = 18.0 * 300.0 * 400.0;
+        d.let_in(&shelf, &side, 6.0).expect("let in");
+        let groove = 6.0 * 300.0 * 18.0;
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let v = body_volume(&mut d, &side);
+        assert!(near(v, whole - groove), "side {v}");
+        let v = body_volume(&mut d, &shelf);
+        assert!(near(v, 400.0 * 300.0 * 18.0 + groove), "shelf {v}");
+        assert_eq!(d.undo_label(), Some("Dado"));
+        assert!(d
+            .sizes()
+            .iter()
+            .any(|s| s.name == "dado" && (s.mm - 6.0).abs() < 1e-9));
+        let parts = d.parts();
+        let long = parts.iter().find(|p| p.name == shelf).expect("the shelf");
+        assert!((long.size[2] - 406.0).abs() < 1e-6, "{:?}", long.size);
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:
