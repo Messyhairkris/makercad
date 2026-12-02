@@ -931,6 +931,7 @@ pub fn plan_json(
     ordered: &BTreeSet<String>,
     copies: u32,
     saw: Option<&Saw>,
+    done: Option<&Cutting>,
 ) -> Vec<u8> {
     let parts: Vec<Value> = plan
         .parts
@@ -955,6 +956,15 @@ pub fn plan_json(
         kept["saw"] = json!(saw.label);
         kept["kerf_mm"] = json!(saw.kerf_mm);
     }
+    if let Some(done) = done {
+        kept["cut"] = json!({
+            "on": done.on,
+            "boards": done.boards,
+            "sheets": done.sheets,
+            "own": done.own,
+            "offcuts": done.offcuts,
+        });
+    }
     serde_json::to_vec_pretty(&kept).unwrap_or_default()
 }
 
@@ -968,6 +978,8 @@ pub struct Kept {
     pub copies: u32,
     /// The saw the cuts were laid out for (its name), when one was chosen.
     pub saw: Option<String>,
+    /// What "We've cut it" did, when the parts were cut.
+    pub cut: Option<Cutting>,
 }
 
 impl Default for Kept {
@@ -978,6 +990,7 @@ impl Default for Kept {
             ordered: BTreeSet::new(),
             copies: 1,
             saw: None,
+            cut: None,
         }
     }
 }
@@ -1015,12 +1028,32 @@ pub fn read_plan(bytes: &[u8]) -> Kept {
         .filter(|n| (1..=MAX_COPIES).contains(n))
         .unwrap_or(1);
     let saw = value["saw"].as_str().map(String::from);
+    let count = |key: &str| {
+        value["cut"][key]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    };
+    let cut = value["cut"]["on"].as_str().map(|on| Cutting {
+        on: on.to_string(),
+        boards: count("boards"),
+        sheets: count("sheets"),
+        own: count("own"),
+        offcuts: value["cut"]["offcuts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+    });
     Kept {
         choices,
         names,
         ordered,
         copies,
         saw,
+        cut,
     }
 }
 
@@ -1154,6 +1187,11 @@ pub struct StockCut {
     /// 1/8 in blade, the rules' own kerf).
     pub saws: Vec<Saw>,
     pub saw: Option<Saw>,
+    /// What "We've cut it" did, once the parts are cut: the page then says so instead of laying
+    /// the cuts out from what is left.
+    pub done: Option<Cutting>,
+    /// "We've cut it" asked, waiting for the yes.
+    pub confirming: bool,
 }
 
 impl StockCut {
@@ -1184,6 +1222,8 @@ impl StockCut {
             copies_text: None,
             saws: Vec::new(),
             saw: None,
+            done: None,
+            confirming: false,
         }
     }
 
@@ -1242,6 +1282,7 @@ impl StockCut {
             &self.ordered,
             self.copies,
             self.saw.as_ref(),
+            self.done.as_ref(),
         )
     }
 
@@ -1266,6 +1307,11 @@ pub enum CutAction {
     Bought(usize),
     /// "Keep" on the budget: the new budget (None: no budget).
     Budget(Option<Budget>),
+    /// "Yes, we've cut it": the boards and sheets used come off the workshop's rack and the
+    /// offcuts kept go on it.
+    Cut,
+    /// "Lay it out again" after cutting (the design changed): the workshop is not changed back.
+    Uncut,
 }
 
 /// A budget as typed: "$150" (a cap), "Only what I have" (nothing new; spend only if needed), or
@@ -1405,6 +1451,167 @@ const NOMINALS: [&str; 17] = [
     "2x12", "4x4", "4x6", "6x6",
 ];
 
+/// The lumber name a board's section is written with ("2x4"), when it has one.
+fn nominal(section: (f64, f64)) -> Option<&'static str> {
+    NOMINALS.iter().copied().find(|n| {
+        mk_units::nominal_lumber(n)
+            .is_some_and(|(a, c)| (a - section.0).abs() < 0.6 && (c - section.1).abs() < 0.6)
+    })
+}
+
+/// What "We've cut it" did, kept with the plan: the day, how many boards and how many sheets came
+/// off the workshop's rack and how many off the project's own stock (left as it is), and the
+/// offcut lines it put on the rack.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cutting {
+    pub on: String,
+    pub boards: u32,
+    pub sheets: u32,
+    pub own: u32,
+    pub offcuts: Vec<String>,
+}
+
+/// What cutting the plan does to the workshop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AfterCut {
+    /// Each workshop line cut from: its id, and how many of it are left.
+    pub left: Vec<(i64, u32)>,
+    /// Each offcut kept, as a line of its own.
+    pub offcuts: Vec<NewLine>,
+    /// Boards and sheets used from the workshop's lines, and how many from the project's own.
+    pub boards: u32,
+    pub sheets: u32,
+    pub own: u32,
+}
+
+/// How many boards and sheets, in words: "11 boards", "1 sheet", "2 boards and 1 sheet".
+pub fn stock_words(boards: u32, sheets: u32) -> String {
+    let many = |n: u32, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    match (boards, sheets) {
+        (0, 0) => "nothing".into(),
+        (b, 0) => many(b, "board"),
+        (0, s) => many(s, "sheet"),
+        (b, s) => format!("{} and {}", many(b, "board"), many(s, "sheet")),
+    }
+}
+
+/// What "We've cut it" will do, said before the yes.
+pub fn cut_words(after: &AfterCut) -> String {
+    let mut said = format!(
+        "This takes {} off your workshop's rack",
+        stock_words(after.boards, after.sheets)
+    );
+    let lines: Vec<&str> = after.offcuts.iter().map(|l| l.said.as_str()).collect();
+    match lines.len() {
+        0 => said.push('.'),
+        1 => said.push_str(&format!(" and puts 1 offcut on it: {}.", lines[0])),
+        n => said.push_str(&format!(
+            " and puts {n} offcuts on it: {}.",
+            lines.join("; ")
+        )),
+    }
+    if after.own > 0 {
+        said.push_str(&format!(
+            " The project's own stock is left as it is ({} used from it).",
+            after.own
+        ));
+    }
+    said
+}
+
+/// What was cut, said after: "Cut on 2026-12-02: 11 boards came off your rack, and 3 offcuts went
+/// on it."
+pub fn done_words(done: &Cutting) -> String {
+    let offcuts = match done.offcuts.len() {
+        0 => String::new(),
+        1 => ", and 1 offcut went on it".into(),
+        n => format!(", and {n} offcuts went on it"),
+    };
+    format!(
+        "Cut on {}: {} came off your rack{offcuts}.",
+        done.on,
+        stock_words(done.boards, done.sheets)
+    )
+}
+
+/// What "We've cut it" does to the workshop for `plan`: every board or sheet cut from comes off
+/// its line, and every offcut long enough to keep becomes a line of its own (one each, its
+/// length in the project's `system` where quick-add reads that back). The project's own lines
+/// are counted but left as they are.
+pub fn after_cut(plan: &Plan, sources: &[Source], system: System) -> AfterCut {
+    let mut out = AfterCut {
+        left: Vec::new(),
+        offcuts: Vec::new(),
+        boards: 0,
+        sheets: 0,
+        own: 0,
+    };
+    for u in &plan.uses {
+        let Some(source) = sources.get(u.source) else {
+            continue;
+        };
+        let n = u.pieces.iter().filter(|p| !p.cuts.is_empty()).count() as u32;
+        if n == 0 {
+            continue;
+        }
+        match source
+            .key
+            .strip_prefix('w')
+            .and_then(|id| id.parse::<i64>().ok())
+        {
+            Some(id) if source.workshop => {
+                out.left.push((id, source.qty.saturating_sub(n)));
+                match source.shape {
+                    Shape::Board { .. } => out.boards += n,
+                    Shape::Sheet { .. } => out.sheets += n,
+                }
+            }
+            _ => out.own += n,
+        }
+        if let Shape::Board { section, .. } = source.shape {
+            out.offcuts.extend(
+                u.keep
+                    .iter()
+                    .filter_map(|&mm| offcut_line(source, section, mm, system)),
+            );
+        }
+    }
+    out
+}
+
+/// An offcut `mm` long of a board line, as a workshop line of its own ("1 pine 2x4, 298 mm" or
+/// `1 pine 2x4, 11 11/16`"`, the project's `system` first), rounded down so it is never said to be
+/// longer than it is. None when quick-add would not read it back as that board.
+fn offcut_line(source: &Source, section: (f64, f64), mm: f64, system: System) -> Option<NewLine> {
+    let nominal = nominal(section)?;
+    let whole_mm = mm.floor();
+    let sixteenths = (mm / 25.4 * 16.0).floor() / 16.0 * 25.4;
+    let metric = (format!("{whole_mm} mm"), whole_mm);
+    let inches = (mk_units::format_inches(sixteenths, 16), sixteenths);
+    let ways = match system {
+        System::Metric => [metric, inches],
+        System::Imperial => [inches, metric],
+    };
+    ways.into_iter().find_map(|(length, want)| {
+        let said = format!("1 {} {nominal}, {length}", source.stuff());
+        let item = quick_add(&said);
+        match shape_of(&item)? {
+            Shape::Board { length, .. } if (length - want).abs() < 0.5 && item.qty == 1 => {
+                Some(NewLine {
+                    said,
+                    qty: 1,
+                    kind_name: source.kind_name.clone(),
+                    each: None,
+                })
+            }
+            _ => None,
+        }
+    })
+}
+
 /// The workshop line for a thing bought, written so quick-add reads it back as the same boards or
 /// sheets ("2 pine 2x4s, 8 foot"; "1 sheet 3/4\" birch plywood"). None when it cannot be written
 /// that way (a section with no lumber name, a part with no stock like it): then it is added in
@@ -1413,11 +1620,7 @@ pub fn bought_line(b: &Buy, sources: &[Source]) -> Option<NewLine> {
     let source = sources.get(b.like?)?;
     let said = match (b.size?, source.shape) {
         (Bought::Board { length }, Shape::Board { section, .. }) => {
-            let nominal = NOMINALS.iter().find(|n| {
-                mk_units::nominal_lumber(n).is_some_and(|(a, c)| {
-                    (a - section.0).abs() < 0.6 && (c - section.1).abs() < 0.6
-                })
-            })?;
+            let nominal = nominal(section)?;
             let feet = length / 304.8;
             if (feet - feet.round()).abs() > 1e-6 {
                 return None;
@@ -1514,12 +1717,59 @@ pub fn show(
                             if ui.add(plain_button(p, "Open My workshop")).clicked() {
                                 action = Some(CutAction::Workshop);
                             }
+                            let can_cut = cut.done.is_none() && !cut.plan.parts.is_empty();
+                            if can_cut
+                                && !cut.confirming
+                                && ui
+                                    .add(plain_button(p, "We've cut it"))
+                                    .on_hover_text(
+                                        "The boards and sheets used come off your workshop's rack, \
+                                         and the offcuts go on it.",
+                                    )
+                                    .clicked()
+                            {
+                                cut.confirming = true;
+                            }
                         });
                     });
                     if let Some(hint) = &cut.hint {
                         muted(ui, p, hint);
                     }
                     ui.add_space(8.0);
+                    // Once cut, the page says so: the cuts are not laid out again from what is left.
+                    if let Some(done) = &cut.done {
+                        card(ui, p, |ui| {
+                            ui.label(RichText::new(done_words(done)).size(13.0).color(p.ink));
+                            for line in &done.offcuts {
+                                muted(ui, p, line);
+                            }
+                            muted(
+                                ui,
+                                p,
+                                "If the design changes, lay the cuts out again from what your \
+                                 workshop has now; it is not changed back.",
+                            );
+                            if ui.add(plain_button(p, "Lay it out again")).clicked() {
+                                action = Some(CutAction::Uncut);
+                            }
+                        });
+                        return;
+                    }
+                    if cut.confirming {
+                        let said = cut_words(&after_cut(&cut.plan, &cut.sources, cut.rules.system));
+                        card(ui, p, |ui| {
+                            ui.label(RichText::new(said).size(13.0).color(p.ink));
+                            ui.horizontal(|ui| {
+                                if ui.add(plain_button(p, "Yes, we've cut it")).clicked() {
+                                    action = Some(CutAction::Cut);
+                                }
+                                if ui.add(plain_button(p, "Not yet")).clicked() {
+                                    cut.confirming = false;
+                                }
+                            });
+                        });
+                        ui.add_space(8.0);
+                    }
                     if cut.plan.parts.is_empty() {
                         card(ui, p, |ui| {
                             muted(ui, p, "There are no parts yet: make one solid first.");
@@ -2377,6 +2627,78 @@ mod tests {
         }
         assert_eq!(copies_words(1), "Making one.");
         assert_eq!(copies_words(4), "Making 4, so every part is cut 4 times.");
+    }
+
+    /// "We've cut it" for two 300 mm slats from a rack of three 3 ft pine 2x4s: one board comes off
+    /// the line (2 left), and the offcut long enough to keep goes on as a line of its own that
+    /// quick-add reads back as that board, never longer than it is, in the project's units first.
+    /// The plan keeps what was done. A project's own line used is counted but left as it is.
+    #[test]
+    fn cutting_takes_the_boards_off_and_puts_the_offcuts_on() {
+        let slats = || {
+            vec![
+                part("Slat 1", [38.1, 88.9, 300.0], "Pine"),
+                part("Slat 2", [38.1, 88.9, 300.0], "Pine"),
+            ]
+        };
+        let rack = vec![board("w7", "Pine", TWO_BY_FOUR, 914.4, 3)];
+        let mut cut = StockCut::new(1, slats(), rack, BTreeMap::new(), None, metric());
+        let after = after_cut(&cut.plan, &cut.sources, System::Metric);
+        assert_eq!(after.left, [(7, 2)]);
+        assert_eq!((after.boards, after.sheets, after.own), (1, 0, 0));
+        assert_eq!(after.offcuts.len(), 1, "{after:?}");
+        let line = after.offcuts[0].clone();
+        let offcut = cut.plan.uses[0].keep[0];
+        let Some(Shape::Board { section, length }) = shape_of(&quick_add(&line.said)) else {
+            panic!("{} is not read back as a board", line.said);
+        };
+        assert!(
+            length <= offcut && offcut - length < 1.0,
+            "{} for {offcut} mm",
+            line.said
+        );
+        assert!((section.0 - 38.1).abs() < 0.01 && (section.1 - 88.9).abs() < 0.01);
+        assert_eq!((line.qty, line.kind_name.as_str()), (1, "Pine"));
+        assert!(line.said.ends_with(" mm"), "metric first: {}", line.said);
+        assert_eq!(
+            cut_words(&after),
+            format!(
+                "This takes 1 board off your workshop's rack and puts 1 offcut on it: {}.",
+                line.said
+            )
+        );
+        let inches = after_cut(&cut.plan, &cut.sources, System::Imperial);
+        assert!(
+            inches.offcuts[0].said.ends_with('"'),
+            "inches first: {}",
+            inches.offcuts[0].said
+        );
+
+        cut.done = Some(Cutting {
+            on: "2026-12-02".into(),
+            boards: 1,
+            sheets: 0,
+            own: 0,
+            offcuts: vec![line.said.clone()],
+        });
+        let kept = read_plan(&cut.keep());
+        assert_eq!(kept.cut, cut.done);
+        assert_eq!(
+            done_words(cut.done.as_ref().expect("cut")),
+            "Cut on 2026-12-02: 1 board came off your rack, and 1 offcut went on it."
+        );
+        assert_eq!(read_plan(b"{}").cut, None);
+
+        let mut own = board("p0", "Pine", TWO_BY_FOUR, 914.4, 3);
+        own.workshop = false;
+        let cut = StockCut::new(1, slats(), vec![own], BTreeMap::new(), None, metric());
+        let after = after_cut(&cut.plan, &cut.sources, System::Metric);
+        assert!(after.left.is_empty());
+        assert_eq!((after.boards, after.own), (0, 1));
+        assert!(cut_words(&after)
+            .ends_with("The project's own stock is left as it is (1 used from it)."));
+        assert_eq!(stock_words(2, 1), "2 boards and 1 sheet");
+        assert_eq!(stock_words(0, 3), "3 sheets");
     }
 
     /// The saw sets the kerf: four 227 mm pieces fit one 3 ft board with a hand saw's thin cut,

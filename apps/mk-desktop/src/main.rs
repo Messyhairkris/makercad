@@ -5,7 +5,7 @@
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
 //!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round|bevel [--on top|front|right|back|left]] [--fit]]
-//!          [--frame [--copies N] [--saw NAME]] [--inches] [--marking edge|corner|face|space] [--roll N]
+//!          [--frame [--copies N] [--saw NAME] [--cutting]] [--inches] [--marking edge|corner|face|space] [--roll N]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
 //! ```
@@ -69,6 +69,7 @@ struct Args {
     high: Option<f64>,
     copies: Option<u32>,
     saw: Option<String>,
+    cutting: bool,
     marking: Option<String>,
     roll: Option<usize>,
     browser: bool,
@@ -110,6 +111,7 @@ fn parse_args() -> Result<Args, String> {
         high: None,
         copies: None,
         saw: None,
+        cutting: false,
         marking: None,
         roll: None,
         browser: false,
@@ -222,6 +224,7 @@ fn parse_args() -> Result<Args, String> {
                 a.copies = Some(mk_desktop::stock_cut::copies_from(&v)?);
             }
             "--saw" => a.saw = Some(value()?),
+            "--cutting" => a.cutting = true,
             "--roll" => {
                 let v = value()?;
                 a.roll = Some(
@@ -361,6 +364,7 @@ fn main() {
         high: args.high,
         copies: args.copies,
         saw: args.saw,
+        cutting: args.cutting,
         marking: args.marking,
         roll: args.roll,
         browser: args.browser,

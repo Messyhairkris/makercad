@@ -120,6 +120,9 @@ pub struct Launch {
     pub copies: Option<u32>,
     /// With `frame`: cut with the workshop's saw of this name (`--saw NAME`).
     pub saw: Option<String>,
+    /// With `frame`: show "We've cut it" asked, before the yes (`--cutting`, for screenshots;
+    /// the workshop is not changed).
+    pub cutting: bool,
     /// Roll the timeline back to keep its first n steps (`--roll N`, for screenshots).
     pub roll: Option<usize>,
     /// Show the marking menu open on the part's edge, corner or face, or on empty space, as a
@@ -576,13 +579,14 @@ impl MakerApp {
                     .collect()
             })
             .unwrap_or_default();
-        let (choices, kept, ordered, copies, saw) = match self.cut.take() {
+        let (choices, kept, ordered, copies, saw, done) = match self.cut.take() {
             Some(before) => (
                 before.choices,
                 before.kept,
                 before.ordered,
                 before.copies,
                 before.saw.map(|s| s.label),
+                before.done,
             ),
             None => match entry(stock_cut::PLAN_ENTRY) {
                 Some(bytes) => {
@@ -593,9 +597,10 @@ impl MakerApp {
                         kept.ordered,
                         kept.copies,
                         kept.saw,
+                        kept.cut,
                     )
                 }
-                None => (Default::default(), None, Default::default(), 1, None),
+                None => (Default::default(), None, Default::default(), 1, None, None),
             },
         };
         // The saw chosen before, while the workshop still has it.
@@ -611,7 +616,59 @@ impl MakerApp {
         if copies > 1 {
             cut.set_copies(copies);
         }
+        cut.done = done;
+        cut.confirming = self.launch.cutting && cut.done.is_none();
         self.cut = Some(cut);
+    }
+
+    /// "Yes, we've cut it": every board and sheet the plan cuts from comes off its workshop line
+    /// (a line used up is no longer on hand, its prices kept), each offcut kept goes on as a line
+    /// of its own, and the plan keeps the day and what was done, so the page says so rather than
+    /// laying the cuts out from what is left. Returns what to tell the person.
+    fn cut_done(&mut self) -> String {
+        let Some(cut) = self.cut.as_ref() else {
+            return "There is no cut plan.".into();
+        };
+        let after = stock_cut::after_cut(&cut.plan, &cut.sources, cut.rules.system);
+        let Some(path) = quest_screen::library_path().filter(|path| path.exists()) else {
+            return "There is no workshop to change: add your stock in My workshop first.".into();
+        };
+        let changed = mk_inventory::library::Library::open(&path).and_then(|library| {
+            for &(id, left) in &after.left {
+                library.set_qty(id, left)?;
+                if left == 0 {
+                    library.set_on_hand(id, false)?;
+                }
+            }
+            for line in &after.offcuts {
+                let m = library.add_material(&line.said)?;
+                if !line.kind_name.is_empty() {
+                    library.set_kind(m.id, &line.kind_name)?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = changed {
+            return format!("Your workshop was not changed as it should be: {e}");
+        }
+        let done = stock_cut::Cutting {
+            on: shell::today(),
+            boards: after.boards,
+            sheets: after.sheets,
+            own: after.own,
+            offcuts: after.offcuts.iter().map(|l| l.said.clone()).collect(),
+        };
+        let said = stock_cut::done_words(&done);
+        let bytes = self.cut.as_mut().map(|cut| {
+            cut.done = Some(done);
+            cut.confirming = false;
+            cut.keep()
+        });
+        if let (Some(bytes), Some(project)) = (bytes, self.project.as_mut()) {
+            put_entry(project, stock_cut::PLAN_ENTRY, bytes);
+        }
+        self.refresh_workshop_counts();
+        said
     }
 
     /// "Bought" on the shopping list's thing `index`: it joins the workshop as a stock line with
@@ -755,6 +812,7 @@ impl MakerApp {
                     &cut.ordered,
                     cut.copies,
                     cut.saw.as_ref(),
+                    cut.done.as_ref(),
                 );
                 put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }
@@ -1902,6 +1960,27 @@ impl MakerApp {
                 let said = self.bought(index);
                 self.notice = Some((said, now + 6.0));
             }
+            Some(stock_cut::CutAction::Cut) => {
+                let said = self.cut_done();
+                self.notice = Some((said, now + 8.0));
+            }
+            Some(stock_cut::CutAction::Uncut) => {
+                if let Some(cut) = self.cut.as_mut() {
+                    cut.done = None;
+                    // Laid out again on the next frame, from what the workshop has now.
+                    cut.stamp = 0;
+                    if cut.is_kept() {
+                        let bytes = cut.keep();
+                        if let Some(project) = self.project.as_mut() {
+                            put_entry(project, stock_cut::PLAN_ENTRY, bytes);
+                        }
+                    }
+                }
+                self.notice = Some((
+                    "Laid out again from what your workshop has now.".into(),
+                    now + 6.0,
+                ));
+            }
             Some(stock_cut::CutAction::Budget(budget)) => {
                 let said = match self.project.as_mut() {
                     Some(project) => {
@@ -2408,7 +2487,10 @@ impl eframe::App for MakerApp {
                 .cut
                 .as_ref()
                 .filter(|_| design_open)
-                .map(|c| c.plan.meter(&c.sources).join(" \u{b7} "))
+                .map(|c| match &c.done {
+                    Some(done) => format!("cut on {}", done.on),
+                    None => c.plan.meter(&c.sources).join(" \u{b7} "),
+                })
                 .filter(|m| !m.is_empty());
             // Where it goes, said in a few words while a space is.
             let fit = self.design.as_ref().filter(|_| design_open).and_then(|d| {
