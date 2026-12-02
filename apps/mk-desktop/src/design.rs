@@ -99,8 +99,8 @@ pub struct Design {
     glide_to: Option<Camera>,
     /// The turn toward a view the person asked for, in progress (SolidCraft's eased camera move).
     glide: Option<CameraAnim>,
-    /// How high the last outline was drawn (mm).
-    outline_z: f64,
+    /// Where the last outline was drawn.
+    outline_on: Plane,
     /// A number that moves on every change (each command and each group, undo and redo
     /// included), drawn from one counter for every design, so another design never has the same
     /// one: what was worked out from it is stale when this moves.
@@ -241,7 +241,7 @@ impl Design {
             last_move: None,
             glide_to: None,
             glide: None,
-            outline_z: 0.0,
+            outline_on: Plane::BENCH,
             edits: next_edit(),
             id: next_edit(),
             mat: mk_units::system::System::Metric,
@@ -432,30 +432,35 @@ impl Design {
         width_mm: f64,
         depth_mm: f64,
     ) -> Result<(), String> {
-        self.draw_outline_at(centre, width_mm, depth_mm, 0.0)
+        self.draw_outline_at(centre, width_mm, depth_mm, &Plane::BENCH)
     }
 
-    /// [`Design::draw_outline`] on the level plane `z` mm up: 0 is the bench top, a part's top
-    /// height draws on that part (Fusion's sketch on a face, kept level with the bench so the
-    /// drawing reads in the same left/right and front/back).
+    /// [`Design::draw_outline`] on `plane`: the bench, a part's top (Fusion's sketch on a face,
+    /// kept level with the bench so the drawing reads in the same left/right and front/back), or
+    /// one of its sides, where the second size is how tall it is rather than how deep.
     pub fn draw_outline_at(
         &mut self,
         centre: (f64, f64),
         width_mm: f64,
         depth_mm: f64,
-        z: f64,
+        plane: &Plane,
     ) -> Result<(), String> {
         let taken = self.size_names();
         let width = free_name(&taken, "width");
-        let depth = free_name(&taken, "depth");
+        let (second, note) = if plane.is_level() {
+            ("depth", "Depth (front to back)")
+        } else {
+            ("tall", "How tall (up the side)")
+        };
+        let depth = free_name(&taken, second);
         let sketch = self.free_feature_name("Outline");
         let (hw, hd) = (width_mm / 2.0, depth_mm / 2.0);
         let done = self.run_group(
             crate::journey::OUTLINE_VERB,
             &[
                 size_param(&width, width_mm, "Width (left to right)"),
-                size_param(&depth, depth_mm, "Depth (front to back)"),
-                ("sketch.create", sketch_plane(&sketch, z)),
+                size_param(&depth, depth_mm, note),
+                ("sketch.create", plane.sketch(&sketch)),
                 (
                     "sketch.rectangle.two_point",
                     serde_json::json!({
@@ -476,7 +481,7 @@ impl Design {
             ],
         );
         if done.is_ok() {
-            self.outline_z = z;
+            self.outline_on = *plane;
         }
         done
     }
@@ -485,15 +490,15 @@ impl Design {
     /// `centre` (mm), one undo step; its diameter a named size ("diameter", "diameter2"), so it
     /// can be changed later in place. "Make it solid" pulls it up like any outline.
     pub fn draw_circle(&mut self, centre: (f64, f64), diameter_mm: f64) -> Result<(), String> {
-        self.draw_circle_at(centre, diameter_mm, 0.0)
+        self.draw_circle_at(centre, diameter_mm, &Plane::BENCH)
     }
 
-    /// [`Design::draw_circle`] on the level plane `z` mm up (0 the bench, or a part's top).
+    /// [`Design::draw_circle`] on `plane`: the bench, or a part's top or side.
     pub fn draw_circle_at(
         &mut self,
         centre: (f64, f64),
         diameter_mm: f64,
-        z: f64,
+        plane: &Plane,
     ) -> Result<(), String> {
         let diameter = free_name(&self.size_names(), "diameter");
         let sketch = self.free_feature_name("Circle");
@@ -501,7 +506,7 @@ impl Design {
             CIRCLE_LABEL,
             &[
                 size_param(&diameter, diameter_mm, "Diameter (across)"),
-                ("sketch.create", sketch_plane(&sketch, z)),
+                ("sketch.create", plane.sketch(&sketch)),
                 (
                     "sketch.circle.center",
                     serde_json::json!({
@@ -518,15 +523,15 @@ impl Design {
             ],
         );
         if done.is_ok() {
-            self.outline_z = z;
+            self.outline_on = *plane;
         }
         done
     }
 
     /// "Shape from points": a closed outline of straight sides through `corners` (mm, in order)
-    /// on the level plane `z` mm up, one undo step. The corners are where they were clicked; the
-    /// shape has no named sizes yet.
-    pub fn draw_shape_at(&mut self, corners: &[(f64, f64)], z: f64) -> Result<(), String> {
+    /// on `plane` (the bench, or a part's top or side), one undo step. The corners are where they
+    /// were clicked; the shape has no named sizes yet.
+    pub fn draw_shape_at(&mut self, corners: &[(f64, f64)], plane: &Plane) -> Result<(), String> {
         if corners.len() < 3 {
             return Err("a shape needs at least three corners".into());
         }
@@ -535,7 +540,7 @@ impl Design {
         let done = self.run_group(
             SHAPE_LABEL,
             &[
-                ("sketch.create", sketch_plane(&sketch, z)),
+                ("sketch.create", plane.sketch(&sketch)),
                 (
                     "sketch.line",
                     serde_json::json!({"points": points, "closed": true}),
@@ -544,7 +549,7 @@ impl Design {
             ],
         );
         if done.is_ok() {
-            self.outline_z = z;
+            self.outline_on = *plane;
         }
         done
     }
@@ -645,10 +650,10 @@ impl Design {
             .any(|m| !m.eq_ignore_ascii_case(solidcraft_doc::DEFAULT_MATERIAL))
     }
 
-    /// How high the last outline was drawn (mm): 0 on the bench, a part's top height on it.
-    /// "Make it solid" starts from adding onto the part when the outline is on one.
-    pub fn outline_z(&self) -> f64 {
-        self.outline_z
+    /// Whether the last outline was drawn on a part (its top or a side) rather than the bench:
+    /// "Make it solid" then starts from adding onto the part.
+    pub fn drawn_on_part(&self) -> bool {
+        self.outline_on != Plane::BENCH
     }
 
     /// "Make it solid": pulls the last outline up by `height_mm` into a new body, one undo step,
@@ -1239,6 +1244,18 @@ impl Design {
         (t > 0.0).then_some((o.x + d.x * t, o.y + d.y * t))
     }
 
+    /// Where a point of the view lands on `plane`, as (a, b) on it (see [`Plane`]). `None` when
+    /// the view looks along the plane or away from it.
+    pub fn on_sketch(&self, rect: Rect, at: egui::Pos2, plane: &Plane) -> Option<(f64, f64)> {
+        let (o, d) = self.camera.ray(
+            f64::from(at.x - rect.min.x),
+            f64::from(at.y - rect.min.y),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        plane.hit([o.x, o.y, o.z], [d.x, d.y, d.z])
+    }
+
     /// Where a point of the design (mm: x, y, z) shows in the view `rect`, if it is in front.
     pub fn on_screen(&self, rect: Rect, p: (f64, f64, f64)) -> Option<egui::Pos2> {
         let (x, y, _) = self.camera.to_screen(
@@ -1550,6 +1567,164 @@ pub struct Top {
     pub base: f64,
 }
 
+/// A side of a part to draw on (Fusion's sketch on a face). The part's box gives the face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Top,
+    Front,
+    Right,
+    Back,
+    Left,
+}
+
+impl Side {
+    /// Every side a drawing can go on, in the order "Draw on" offers them.
+    pub const ALL: [Side; 5] = [Side::Top, Side::Front, Side::Right, Side::Back, Side::Left];
+
+    /// How "Draw on" names it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Side::Top => "Its top",
+            Side::Front => "Its front",
+            Side::Right => "Its right side",
+            Side::Back => "Its back",
+            Side::Left => "Its left side",
+        }
+    }
+}
+
+/// Where a sketch is drawn: a plane through `origin`, the sketch's own x running along `u` and its
+/// y along `v` (unit lengths, square to each other), so a point (a, b) drawn on it is
+/// `origin + a·u + b·v`, and a sketch on it is pulled out along `u × v`.
+///
+/// The bench and a part's top are level planes whose (a, b) are the design's own x and y. A
+/// part's side is upright and measured from the middle of that side, across it as a person facing
+/// it sees it (left to right) and up, so it is pulled out away from the part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane {
+    pub origin: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+}
+
+impl Plane {
+    /// The bench top.
+    pub const BENCH: Plane = Plane::level(0.0);
+
+    /// The level plane `z` mm up.
+    pub const fn level(z: f64) -> Plane {
+        Plane {
+            origin: [0.0, 0.0, z],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 1.0, 0.0],
+        }
+    }
+
+    /// Whether it is level, its (a, b) the design's x and y.
+    pub fn is_level(&self) -> bool {
+        self.u == [1.0, 0.0, 0.0] && self.v == [0.0, 1.0, 0.0] && self.origin[..2] == [0.0, 0.0]
+    }
+
+    /// The point of the design (mm) at (a, b) on the plane.
+    pub fn at(&self, (a, b): (f64, f64)) -> (f64, f64, f64) {
+        let [o, u, v] = [self.origin, self.u, self.v];
+        (
+            o[0] + a * u[0] + b * v[0],
+            o[1] + a * u[1] + b * v[1],
+            o[2] + a * u[2] + b * v[2],
+        )
+    }
+
+    /// The way a sketch on it is pulled out: `u × v`.
+    pub fn normal(&self) -> [f64; 3] {
+        let [u, v] = [self.u, self.v];
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    }
+
+    /// Where the line from `o` along `d` meets the plane, as (a, b) on it: `None` when the line
+    /// runs along the plane or meets it behind `o`.
+    pub fn hit(&self, o: [f64; 3], d: [f64; 3]) -> Option<(f64, f64)> {
+        let n = self.normal();
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let along = dot(d, n);
+        if along.abs() < 1e-9 {
+            return None;
+        }
+        let rel = [
+            self.origin[0] - o[0],
+            self.origin[1] - o[1],
+            self.origin[2] - o[2],
+        ];
+        let t = dot(rel, n) / along;
+        if t <= 0.0 {
+            return None;
+        }
+        let p = [
+            o[0] + d[0] * t - self.origin[0],
+            o[1] + d[1] * t - self.origin[1],
+            o[2] + d[2] * t - self.origin[2],
+        ];
+        Some((dot(p, self.u), dot(p, self.v)))
+    }
+
+    /// `sketch.create`'s parameters for a sketch called `name` on it: a level plane as the XY
+    /// plane moved up, any other as SolidCraft's explicit plane in world coordinates.
+    fn sketch(&self, name: &str) -> Value {
+        if self.is_level() {
+            let z = self.origin[2];
+            if z.abs() < 1e-9 {
+                serde_json::json!({"plane": "XY", "name": name})
+            } else {
+                serde_json::json!({"plane": "XY", "offset": format!("{z} mm"), "name": name})
+            }
+        } else {
+            serde_json::json!({
+                "plane": {"origin": self.origin, "x_dir": self.u, "y_dir": self.v},
+                "name": name
+            })
+        }
+    }
+}
+
+impl Top {
+    /// The plane of one of the part's sides (its box's faces): see [`Plane`].
+    pub fn plane(&self, side: Side) -> Plane {
+        let (cx, cy, cz) = (
+            (self.min.0 + self.max.0) / 2.0,
+            (self.min.1 + self.max.1) / 2.0,
+            (self.base + self.z) / 2.0,
+        );
+        let up = [0.0, 0.0, 1.0];
+        let (origin, u) = match side {
+            Side::Top => return Plane::level(self.z),
+            Side::Front => ([cx, self.min.1, cz], [1.0, 0.0, 0.0]),
+            Side::Right => ([self.max.0, cy, cz], [0.0, 1.0, 0.0]),
+            Side::Back => ([cx, self.max.1, cz], [-1.0, 0.0, 0.0]),
+            Side::Left => ([self.min.0, cy, cz], [0.0, -1.0, 0.0]),
+        };
+        Plane { origin, u, v: up }
+    }
+
+    /// How wide and how tall one of its sides is (mm), across and up as [`Top::plane`] measures
+    /// it; the top's width and depth.
+    pub fn side_size(&self, side: Side) -> (f64, f64) {
+        let (w, d, h) = (
+            self.max.0 - self.min.0,
+            self.max.1 - self.min.1,
+            self.z - self.base,
+        );
+        match side {
+            Side::Top => (w, d),
+            Side::Front | Side::Back => (w, h),
+            Side::Right | Side::Left => (d, h),
+        }
+    }
+}
+
 /// The undo step a drawn circle makes, the same words as its panel's heading.
 pub const CIRCLE_LABEL: &str = "Draw a circle";
 
@@ -1701,15 +1876,6 @@ impl Pull {
             Pull::AddOn => "Added onto the part",
             Pull::CutIn => "Cut into the part",
         }
-    }
-}
-
-/// `sketch.create`'s parameters for a sketch called `name` on the level plane `z` mm up.
-fn sketch_plane(name: &str, z: f64) -> Value {
-    if z.abs() < 1e-9 {
-        serde_json::json!({"plane": "XY", "name": name})
-    } else {
-        serde_json::json!({"plane": "XY", "offset": format!("{z} mm"), "name": name})
     }
 }
 
@@ -2244,7 +2410,7 @@ mod tests {
             (50.0, 150.0),
             (0.0, 150.0),
         ];
-        d.draw_shape_at(&l, 0.0).expect("draws the L");
+        d.draw_shape_at(&l, &Plane::BENCH).expect("draws the L");
         assert_eq!(d.session.undo.len(), steps + 1, "one undo step");
         assert_eq!(d.undo_label(), Some(SHAPE_LABEL));
         d.make_solid(18.0).expect("pulls up");
@@ -2254,7 +2420,7 @@ mod tests {
             "{}",
             volume(&mut d)
         );
-        assert!(d.draw_shape_at(&l[..2], 0.0).is_err());
+        assert!(d.draw_shape_at(&l[..2], &Plane::BENCH).is_err());
     }
 
     /// An outline drawn on the part's top, made solid, is added onto that part as one piece, or
@@ -2267,9 +2433,9 @@ mod tests {
 
         let mut d = board();
         let steps = d.session.undo.len();
-        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, 18.0)
+        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, &Plane::level(18.0))
             .expect("draws on the top");
-        assert!((d.outline_z() - 18.0).abs() < 1e-9);
+        assert!(d.drawn_on_part());
         d.make_solid_as(6.0, Pull::AddOn).expect("adds on");
         assert_eq!(d.session.undo.len(), steps + 2, "one step each");
         assert!(
@@ -2284,7 +2450,7 @@ mod tests {
         );
 
         let mut d = board();
-        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, 18.0)
+        d.draw_outline_at((0.0, 0.0), 100.0, 50.0, &Plane::level(18.0))
             .expect("draws on the top");
         d.make_solid_as(6.0, Pull::CutIn).expect("cuts a pocket");
         assert!(
@@ -2299,6 +2465,97 @@ mod tests {
             "{}",
             volume(&mut d)
         );
+    }
+
+    /// A side's plane is measured from the middle of that side, across it as a person facing it
+    /// sees it and up; a ray from the view lands on it in those terms.
+    #[test]
+    fn a_ray_meets_a_side_in_its_own_terms() {
+        let top = Top {
+            body: "Block".into(),
+            min: (-150.0, -100.0),
+            max: (150.0, 100.0),
+            z: 100.0,
+            base: 0.0,
+        };
+        let front = top.plane(Side::Front);
+        assert_eq!(front.normal(), [0.0, -1.0, 0.0], "out toward the viewer");
+        assert_eq!(
+            front.at((0.0, 0.0)),
+            (0.0, -100.0, 50.0),
+            "the middle of the front"
+        );
+        assert_eq!(top.side_size(Side::Front), (300.0, 100.0));
+        assert_eq!(top.side_size(Side::Left), (200.0, 100.0));
+        // From in front, looking straight back, 30 right of the middle and 10 up.
+        let o = [30.0, -500.0, 60.0];
+        assert_eq!(front.hit(o, [0.0, 1.0, 0.0]), Some((30.0, 10.0)));
+        assert_eq!(front.hit(o, [0.0, -1.0, 0.0]), None, "behind the eye");
+        assert_eq!(front.hit(o, [1.0, 0.0, 0.0]), None, "along the side");
+        // Seen from behind, left to right runs toward -x.
+        let back = top.plane(Side::Back);
+        assert_eq!(
+            back.hit([30.0, 500.0, 50.0], [0.0, -1.0, 0.0]),
+            Some((-30.0, 0.0))
+        );
+        // Every side faces out, and the top is the level plane at its height.
+        for side in [Side::Front, Side::Right, Side::Back, Side::Left] {
+            let plane = top.plane(side);
+            let (out, (x, y, _)) = (plane.normal(), plane.at((0.0, 0.0)));
+            assert!(out[0] * x + out[1] * y > 0.0, "{side:?} faces out");
+            assert!(!plane.is_level());
+        }
+        assert_eq!(top.plane(Side::Top), Plane::level(100.0));
+        assert_eq!(
+            Plane::level(18.0).hit([5.0, 6.0, 100.0], [0.0, 0.0, -1.0]),
+            Some((5.0, 6.0))
+        );
+    }
+
+    /// Drawing on a part's side (Fusion's sketch on a face): an outline on the front cuts in
+    /// toward the back or adds on toward the viewer, its second size how tall it is; a circle on
+    /// the right side cuts a round pocket.
+    #[test]
+    fn an_outline_on_a_side_cuts_into_it_or_adds_onto_it() {
+        let block = || {
+            let mut d = blank();
+            d.draw_outline((0.0, 0.0), 300.0, 200.0).expect("draws");
+            d.make_solid(100.0).expect("pulls up");
+            d
+        };
+        let whole = 300.0 * 200.0 * 100.0;
+        let near = |got: f64, want: f64| (got - want).abs() < 1.0;
+
+        let mut d = block();
+        let front = d.top().expect("a part").plane(Side::Front);
+        d.draw_outline_at((0.0, 0.0), 100.0, 40.0, &front)
+            .expect("draws on the front");
+        assert!(d.drawn_on_part());
+        let tall = d.sizes().into_iter().find(|s| s.name == "tall");
+        assert_eq!(tall.map(|s| s.mm), Some(40.0), "how tall, up the side");
+        d.make_solid_as(10.0, Pull::CutIn).expect("cuts in");
+        let v = volume(&mut d);
+        assert!(near(v, whole - 100.0 * 40.0 * 10.0), "{v}");
+
+        let mut d = block();
+        let front = d.top().expect("a part").plane(Side::Front);
+        d.draw_outline_at((0.0, 0.0), 100.0, 40.0, &front)
+            .expect("draws on the front");
+        d.make_solid_as(10.0, Pull::AddOn).expect("adds on");
+        let v = volume(&mut d);
+        assert!(near(v, whole + 100.0 * 40.0 * 10.0), "{v}");
+        let grown = d.top().expect("one piece");
+        assert!(
+            (grown.min.1 + 110.0).abs() < 1e-6,
+            "10 mm out from the front: {grown:?}"
+        );
+
+        let mut d = block();
+        let right = d.top().expect("a part").plane(Side::Right);
+        d.draw_circle_at((0.0, 0.0), 40.0, &right).expect("draws");
+        d.make_solid_as(10.0, Pull::CutIn).expect("cuts");
+        let v = volume(&mut d);
+        assert!(near(v, whole - std::f64::consts::PI * 400.0 * 10.0), "{v}");
     }
 
     /// A click on the part's top just inside its front edge picks that edge, as the kernel lists

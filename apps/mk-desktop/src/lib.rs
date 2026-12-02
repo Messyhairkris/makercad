@@ -110,6 +110,11 @@ pub struct Launch {
     pub journey: usize,
     /// With `blank`: open this tool's task panel (`--tool outline|solid`).
     pub tool: Option<tools::Tool>,
+    /// With `tool`: the panel draws on this side of the part (`--on front`).
+    pub on: Option<design::Side>,
+    /// With `journey` 2: make the outline this many mm high (`--high MM`), not a board's
+    /// thickness, so its sides are worth drawing on.
+    pub high: Option<f64>,
 }
 
 /// What `--spin` measured: the time of each frame (egui's input time), once the view has settled.
@@ -405,7 +410,7 @@ impl MakerApp {
                     steps.push(design.draw_outline((0.0, 0.0), w, d));
                 }
                 if app.launch.journey >= 2 {
-                    steps.push(design.make_solid(h));
+                    steps.push(design.make_solid(app.launch.high.unwrap_or(h)));
                 }
                 for e in steps.into_iter().filter_map(Result::err) {
                     eprintln!("makercad: --journey: {e}");
@@ -416,6 +421,9 @@ impl MakerApp {
             }
             if let Some(tool) = app.launch.tool {
                 app.run(Act::OpenTool(tool), 0.0);
+                if let Some(task) = app.task.as_mut() {
+                    task.draw_on(app.launch.on);
+                }
             }
         }
         app
@@ -840,7 +848,7 @@ impl MakerApp {
                             let top = design.top();
                             Some(
                                 tools::TaskPanel::new(tool, system)
-                                    .with_part(top, design.outline_z()),
+                                    .with_part(top, design.drawn_on_part()),
                             )
                         }
                     };
@@ -1622,17 +1630,19 @@ impl MakerApp {
             return;
         };
         // Where the outline goes and what "Make it solid" makes: the panel's own choices.
-        let (level, pull) = self
+        let (plane, pull) = self
             .task
             .as_ref()
-            .map_or((0.0, design::Pull::NewPart), |t| (t.level, t.pull));
+            .map_or((design::Plane::BENCH, design::Pull::NewPart), |t| {
+                (t.plane(), t.pull)
+            });
         let result = match outcome {
             tools::Outcome::Cancel => Ok(()),
             tools::Outcome::Outline {
                 centre,
                 width_mm,
                 depth_mm,
-            } => design.draw_outline_at(centre, width_mm, depth_mm, level),
+            } => design.draw_outline_at(centre, width_mm, depth_mm, &plane),
             tools::Outcome::Solid { height_mm } => design.make_solid_as(height_mm, pull),
             tools::Outcome::Sizes(changes) => design.set_sizes(&changes),
             tools::Outcome::Hole {
@@ -1648,8 +1658,8 @@ impl MakerApp {
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,
-            } => design.draw_circle_at(centre, diameter_mm, level),
-            tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, level),
+            } => design.draw_circle_at(centre, diameter_mm, &plane),
+            tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, &plane),
             // What it's made of: the look and the weight change at once (S10.9, doc 20).
             tools::Outcome::Material { kind } => design.make_of(kind),
             // What it is for: the title block changes at once (S10.9); the project keeps it. A
@@ -1788,16 +1798,16 @@ fn put_entry(project: &mut project_file::Project, name: &str, bytes: Vec<u8>) {
 /// that misses the bench (the view looking along it, or above the horizon) draws nothing.
 fn outline_drag(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
     let primary = egui::PointerButton::Primary;
-    // On the bench, or on the part's top when the panel draws there.
-    let level = task.level;
+    // On the bench, or on the part's top or a side when the panel draws there.
+    let plane = task.plane();
     if view.drag_started_by(primary) {
         let origin = view.ctx.input(|i| i.pointer.press_origin());
-        task.drag_from = origin.and_then(|at| design.on_plane(view.rect, at, level));
+        task.drag_from = origin.and_then(|at| design.on_sketch(view.rect, at, &plane));
     }
     if view.dragged_by(primary) {
         let now = view
             .interact_pointer_pos()
-            .and_then(|at| design.on_plane(view.rect, at, level));
+            .and_then(|at| design.on_sketch(view.rect, at, &plane));
         if let (Some(a), Some(b)) = (task.drag_from, now) {
             task.drag(a, b);
         }
@@ -1827,15 +1837,15 @@ fn hole_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui:
 /// The pointer over the view while "Shape from points" is open: where it lands on the drawing
 /// level is the next corner's place (shown), and a click puts a corner there.
 fn corner_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
-    let level = task.level;
+    let plane = task.plane();
     task.point_at(
         view.hover_pos()
-            .and_then(|at| design.on_plane(view.rect, at, level)),
+            .and_then(|at| design.on_sketch(view.rect, at, &plane)),
     );
     if view.clicked_by(egui::PointerButton::Primary) {
         if let Some(p) = view
             .interact_pointer_pos()
-            .and_then(|at| design.on_plane(view.rect, at, level))
+            .and_then(|at| design.on_sketch(view.rect, at, &plane))
         {
             task.add_corner(p);
         }

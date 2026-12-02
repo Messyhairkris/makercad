@@ -540,8 +540,9 @@ evidence):
 
 Not built yet, in the order the journey needs them:
 
-1. **More of the modelling tools**: sketches on side faces, and a shape's corners as named
-   sizes. (Shapes from points, holes that stop short, holes sized for a screw, picking single
+1. **More of the modelling tools**: a shape's corners as named sizes. (*Drawing on a part's
+   sides is built, 2026-12-02*: "Draw on" offers its top, front, right side, back and left
+   side.) (Shapes from points, holes that stop short, holes sized for a screw, picking single
    edges to round, and drawing on a part's top to add onto it or cut a pocket are done.) Each one is opened by a step or by command search, never only from a menu.
    (The mat is ruled in the project's units now: every quarter inch and bolder every inch in an
    inch project, where a drag snaps.)

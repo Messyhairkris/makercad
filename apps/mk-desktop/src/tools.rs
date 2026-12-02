@@ -16,7 +16,7 @@
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 use mk_units::system::{self, System};
 
-use crate::design::{edge_segments, Edges, PickedEdge, Pull, Size, Top};
+use crate::design::{edge_segments, Edges, PickedEdge, Plane, Pull, Side, Size, Top};
 use crate::drafting;
 use crate::hatch;
 use crate::materials::{self, Kind};
@@ -210,8 +210,8 @@ pub struct TaskPanel {
     pub picked: Vec<PickedEdge>,
     /// The edge under the pointer, which a click would pick.
     pub hover: Option<PickedEdge>,
-    /// The level an outline or circle is drawn on (mm up): 0 the bench, or the part's top.
-    pub level: f64,
+    /// The side of the part an outline, circle or shape is drawn on; `None`: the bench.
+    pub on: Option<Side>,
     /// What "Make it solid" makes of the outline.
     pub pull: Pull,
     /// "Shape from points": the corners clicked so far (mm), in order.
@@ -398,7 +398,7 @@ impl TaskPanel {
             screw: None,
             picked: Vec::new(),
             hover: None,
-            level: 0.0,
+            on: None,
             pull: Pull::NewPart,
             corners: Vec::new(),
             next: None,
@@ -509,17 +509,70 @@ impl TaskPanel {
     /// The part to draw on or make solid against, when there is one: "Draw on" and "Make it"
     /// then offer it. A new outline starts on the bench, so a person never draws on a part by
     /// surprise; "Make it solid" starts from adding onto the part when the outline is on it.
-    pub fn with_part(mut self, top: Option<Top>, outline_z: f64) -> Self {
-        if self.tool == Tool::Solid && top.is_some() && outline_z > 1e-9 {
+    pub fn with_part(mut self, top: Option<Top>, drawn_on_part: bool) -> Self {
+        if self.tool == Tool::Solid && top.is_some() && drawn_on_part {
             self.pull = Pull::AddOn;
         }
         self.top = top;
         self
     }
 
-    /// The outline is to go on the part's top rather than the bench.
+    /// The outline is to go on the part (its top or a side) rather than the bench.
     pub fn on_part(&self) -> bool {
-        self.level > 1e-9
+        self.on.is_some()
+    }
+
+    /// Where the drawing goes: the bench, or the side of the part it is drawn on (see
+    /// [`Plane`]: on a side, (0, 0) is the middle of that side).
+    pub fn plane(&self) -> Plane {
+        match (self.on, &self.top) {
+            (Some(side), Some(top)) => top.plane(side),
+            _ => Plane::BENCH,
+        }
+    }
+
+    /// Draws on `on` (`None`: the bench) from now on. A place on one plane means nothing on an
+    /// upright one, so moving between them starts the outline again from the middle and lets the
+    /// corners so far go. A size too big for the side it moves to is brought down to half that
+    /// side (snapped to the grid), and the outline's second size is how tall it is on a side,
+    /// how deep on the bench or the top.
+    pub fn draw_on(&mut self, on: Option<Side>) {
+        if on == self.on {
+            return;
+        }
+        let was = self.plane();
+        self.on = on;
+        let now = self.plane();
+        if !(was.is_level() && now.is_level()) {
+            self.centre = (0.0, 0.0);
+            self.corners.clear();
+            self.next = None;
+        }
+        if self.tool == Tool::Outline && self.rows.len() == 2 {
+            self.rows[1].label = if now.is_level() {
+                "Depth (front to back)"
+            } else {
+                "How tall (up the side)"
+            }
+            .to_string();
+        }
+        let (Some(side), Some(top)) = (on, self.top.as_ref()) else {
+            return;
+        };
+        let (across, up) = top.side_size(side);
+        let step = grid_mm(self.system);
+        let half = |mm: f64| snap(mm / 2.0, step).max(step);
+        let fitted = match (self.preview(), self.circle_preview()) {
+            (Some((_, w, d)), _) => vec![
+                if w > across { half(across) } else { w },
+                if d > up { half(up) } else { d },
+            ],
+            (None, Some((_, d))) if d > across.min(up) => vec![half(across.min(up))],
+            _ => return,
+        };
+        for (row, mm) in self.rows.iter_mut().zip(fitted) {
+            row.text = system::show(mm, self.system);
+        }
     }
 
     /// Whether "Draw on" and "Make it" have a part to offer.
@@ -531,11 +584,12 @@ impl TaskPanel {
             )
     }
 
-    /// "Draw on" (outline, circle) or "Make it" (solid): the choices a part opens.
+    /// "Draw on" (outline, circle, shape: the bench, or a side of the part) or "Make it"
+    /// (solid): the choices a part opens.
     fn part_choices(&mut self, ui: &mut Ui, p: &Palette) {
-        let Some(top_z) = self.top.as_ref().map(|t| t.z) else {
+        if self.top.is_none() {
             return;
-        };
+        }
         if self.tool == Tool::Solid {
             ui.label(RichText::new("Make it").size(11.0).strong().color(p.ink));
             ui.horizontal_wrapped(|ui| {
@@ -545,10 +599,14 @@ impl TaskPanel {
             });
         } else {
             ui.label(RichText::new("Draw on").size(11.0).strong().color(p.ink));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.level, 0.0, "The bench");
-                ui.selectable_value(&mut self.level, top_z, "The part's top");
+            let mut on = self.on;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut on, None, "The bench");
+                for side in Side::ALL {
+                    ui.selectable_value(&mut on, Some(side), side.words());
+                }
             });
+            self.draw_on(on);
         }
         ui.add_space(4.0);
     }
@@ -1098,12 +1156,14 @@ pub fn paint_preview(
     // `drafting::dimension`).
     let mut placed: Vec<egui::Rect> = Vec::new();
     let size = |mm: f64| system::show(mm, panel.system);
-    // The way a step of `d` (mm, level) from `q` runs on the screen: where an extension line
-    // from `q` goes, so that it follows the part's own sides even when the part is seen at an
-    // angle. `None` when the step is out of sight or seen end on.
-    let way = |q: (f64, f64, f64), d: (f64, f64)| -> Option<egui::Vec2> {
-        let a = to_screen(q)?;
-        let b = to_screen((q.0 + d.0, q.1 + d.1, q.2))?;
+    // Where the drawing goes: the bench, or a part's top or side. Its points are (a, b) on it.
+    let plane = panel.plane();
+    // The way a step of `d` (mm, on the drawing's plane) from `q` runs on the screen: where an
+    // extension line from `q` goes, so that it follows the part's own sides even when the part
+    // is seen at an angle. `None` when the step is out of sight or seen end on.
+    let way = |q: (f64, f64), d: (f64, f64)| -> Option<egui::Vec2> {
+        let a = to_screen(plane.at(q))?;
+        let b = to_screen(plane.at((q.0 + d.0, q.1 + d.1)))?;
         let v = b - a;
         if v.length() > 1e-3 {
             Some(v.normalized())
@@ -1115,7 +1175,7 @@ pub fn paint_preview(
         let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
         let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
         let Some(c) = corners
-            .map(|(x, y)| to_screen((x, y, panel.level)))
+            .map(|q| to_screen(plane.at(q)))
             .into_iter()
             .collect::<Option<Vec<_>>>()
         else {
@@ -1128,8 +1188,7 @@ pub fn paint_preview(
         // The width out in front of the front edge, the depth out to the right of the right one.
         for (i, j, step, mm) in [(0, 1, (0.0, -10.0), w), (1, 2, (10.0, 0.0), d)] {
             let square = drafting::outward(c[i], c[j], middle);
-            let out =
-                |k: usize| way((corners[k].0, corners[k].1, panel.level), step).unwrap_or(square);
+            let out = |k: usize| way(corners[k], step).unwrap_or(square);
             drafting::dimension(
                 painter,
                 p,
@@ -1144,8 +1203,7 @@ pub fn paint_preview(
     if panel.tool == Tool::Shape {
         // The corners so far, joined in order; the side the next click would add, with its
         // length; and, from three corners, the side that closes it back to the first.
-        let z = panel.level;
-        let at = |c: (f64, f64)| to_screen((c.0, c.1, z));
+        let at = |c: (f64, f64)| to_screen(plane.at(c));
         let shown: Vec<egui::Pos2> = panel.corners.iter().filter_map(|&c| at(c)).collect();
         if shown.len() == panel.corners.len() {
             if shown.len() >= 2 {
@@ -1177,7 +1235,7 @@ pub fn paint_preview(
                         let middle = shown.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2())
                             / shown.len() as f32;
                         let square = drafting::outward(a, b, middle.to_pos2());
-                        let out = |q: (f64, f64)| way((q.0, q.1, z), step).unwrap_or(square);
+                        let out = |q: (f64, f64)| way(q, step).unwrap_or(square);
                         drafting::dimension(
                             painter,
                             p,
@@ -1197,7 +1255,7 @@ pub fn paint_preview(
         let Some(ring) = (0..=64)
             .map(|k| {
                 let a = std::f64::consts::TAU * f64::from(k) / 64.0;
-                to_screen((x + r * a.cos(), y + r * a.sin(), panel.level))
+                to_screen(plane.at((x + r * a.cos(), y + r * a.sin())))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -1205,7 +1263,7 @@ pub fn paint_preview(
         };
         dashed(&ring);
         // Its width across it, through its middle, the arrows touching the rim.
-        let rim = |side: f64| to_screen((x + side * r, y, panel.level));
+        let rim = |side: f64| to_screen(plane.at((x + side * r, y)));
         if let (Some(a), Some(b)) = (rim(-1.0), rim(1.0)) {
             let none = (egui::Vec2::ZERO, egui::Vec2::ZERO);
             drafting::dimension(painter, p, (a, b), none, 0.0, &size(across), &mut placed);
@@ -1549,19 +1607,52 @@ mod tests {
     /// "Make it solid" starts from adding onto the part only when the outline is on it.
     #[test]
     fn a_part_opens_drawing_on_it_and_adding_to_it() {
-        let o = TaskPanel::new(Tool::Outline, System::Metric).with_part(Some(board_top()), 0.0);
+        let o = TaskPanel::new(Tool::Outline, System::Metric).with_part(Some(board_top()), false);
         assert!(!o.on_part(), "the bench first");
+        assert_eq!(o.plane(), Plane::BENCH);
         assert!(o.offers_part());
-        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), 0.0);
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), false);
         assert_eq!(
             s.pull,
             Pull::NewPart,
             "an outline on the bench is a new part"
         );
-        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), 18.0);
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(Some(board_top()), true);
         assert_eq!(s.pull, Pull::AddOn, "an outline on the part adds onto it");
-        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(None, 0.0);
+        let s = TaskPanel::new(Tool::Solid, System::Metric).with_part(None, false);
         assert!(!s.offers_part(), "no part, nothing to offer");
+    }
+
+    /// Drawing on a side of the part: the outline starts again from the middle of that side, a
+    /// size too big for it comes down to half the side, and the second size is how tall it is.
+    /// The bench and the top share the design's own x and y, so moving between them keeps the
+    /// place.
+    #[test]
+    fn drawing_on_a_side_starts_in_its_middle_and_fits_it() {
+        let mut o =
+            TaskPanel::new(Tool::Outline, System::Metric).with_part(Some(board_top()), false);
+        o.drag((40.0, 20.0), (100.0, 80.0));
+        let ((cx, cy), w, d) = o.preview().expect("dragged");
+        o.draw_on(Some(Side::Top));
+        assert_eq!(o.plane(), Plane::level(18.0));
+        assert_eq!(o.preview(), Some(((cx, cy), w, d)), "same place on the top");
+
+        // The board's front is 300 wide and 18 tall: the 60 mm comes down to 10 (half of 18,
+        // snapped, never under one square).
+        o.draw_on(Some(Side::Front));
+        assert!(!o.plane().is_level());
+        assert_eq!(o.preview(), Some(((0.0, 0.0), 60.0, 10.0)));
+        assert_eq!(o.rows[1].label, "How tall (up the side)");
+        o.draw_on(None);
+        assert_eq!(o.rows[1].label, "Depth (front to back)");
+        assert_eq!(o.plane(), Plane::BENCH);
+
+        // A shape's corners are let go when it moves to an upright side.
+        let mut s = TaskPanel::new(Tool::Shape, System::Metric).with_part(Some(board_top()), false);
+        s.add_corner((0.0, 0.0));
+        s.add_corner((100.0, 0.0));
+        s.draw_on(Some(Side::Right));
+        assert!(s.corners.is_empty());
     }
 
     /// "The ones I click": nothing picked is refused with what to do; a click picks an edge, a

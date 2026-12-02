@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2] [--tool outline|circle|solid|sizes|hole|round] [--fit]]
+//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--tool outline|circle|solid|sizes|hole|round [--on top|front|right|back|left]] [--fit]]
 //!          [--frame] [--inches]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
@@ -25,7 +25,8 @@
 //! being turned into the project's measuring system; `--direct` starts in Direct mode (no Project
 //! rail or step strip, doc 19 S4) whatever was saved; `--blank` opens an empty design, a new
 //! project's first moment (`--journey N` takes the first N steps with their default answers: 1
-//! draws the outline, 2 also makes it solid; `--tool` opens that tool's task panel; `--fit` frames
+//! draws the outline, 2 also makes it solid, `--high MM` that high; `--tool` opens that tool's task panel,
+//! `--on` drawing on that side of the part; `--fit` frames
 //! the design alone, as with `--sample`); `--frame` opens doc 08's dresser frame (18 pine parts)
 //! on the Stock & Cut tab, its cuts laid out on the workshop's boards; `--inches` (with `--blank`)
 //! makes the empty design an unsaved project measured in inches; `--search` opens command
@@ -64,6 +65,8 @@ struct Args {
     inches: bool,
     journey: usize,
     tool: Option<mk_desktop::tools::Tool>,
+    on: Option<mk_desktop::design::Side>,
+    high: Option<f64>,
     search: Option<String>,
     msaa: Option<u32>,
     windowed: bool,
@@ -97,6 +100,8 @@ fn parse_args() -> Result<Args, String> {
         inches: false,
         journey: 0,
         tool: None,
+        on: None,
+        high: None,
         search: None,
         msaa: None,
         windowed: false,
@@ -178,6 +183,25 @@ fn parse_args() -> Result<Args, String> {
                         ))
                     }
                 });
+            }
+            "--on" => {
+                let v = value()?;
+                a.on = Some(match v.as_str() {
+                    "top" => mk_desktop::design::Side::Top,
+                    "front" => mk_desktop::design::Side::Front,
+                    "right" => mk_desktop::design::Side::Right,
+                    "back" => mk_desktop::design::Side::Back,
+                    "left" => mk_desktop::design::Side::Left,
+                    _ => return Err(format!("--on top, front, right, back or left, not {v}")),
+                });
+            }
+            "--high" => {
+                let v = value()?;
+                let mm: f64 = v.parse().map_err(|_| format!("--high MM, not {v}"))?;
+                if !(1.0..=1000.0).contains(&mm) {
+                    return Err(format!("--high {v} is out of range (1 to 1000 mm)"));
+                }
+                a.high = Some(mm);
             }
             "--search" => a.search = Some(value()?),
             "--msaa" => {
@@ -296,6 +320,8 @@ fn main() {
         inches: args.inches,
         journey: args.journey,
         tool: args.tool,
+        on: args.on,
+        high: args.high,
     };
     let result = eframe::run_native(
         "MakerCAD",
