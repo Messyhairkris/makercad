@@ -84,12 +84,8 @@ impl Env {
     pub fn plan(self) -> Option<Plan> {
         let plan = |phase, does| Some(Plan { phase, does });
         match self {
-            Env::Design => None,
-            Env::Stock => plan(
-                "P3",
-                "Every part gets the board or sheet it is cut from. You see the cut layout, the \
-                 waste, the offcuts worth keeping and a shopping list, from what is on your rack.",
-            ),
+            // Stock & Cut works now (its first slice, doc 20 step 3).
+            Env::Design | Env::Stock => None,
             Env::Plan => plan(
                 "P5",
                 "The steps to build it, in a sensible order, with glue and paint drying times \
@@ -213,10 +209,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_design_works_in_p1_and_every_other_tab_says_when_it_comes() {
+    fn design_and_stock_work_now_and_every_other_tab_says_when_it_comes() {
         for env in Env::TABS {
             match env.plan() {
-                None => assert_eq!(env, Env::Design),
+                None => assert!(matches!(env, Env::Design | Env::Stock), "{env:?}"),
                 Some(p) => {
                     assert!(p.phase.starts_with('P'), "{env:?}");
                     assert!(p.does.ends_with('.'), "{env:?}: {}", p.does);

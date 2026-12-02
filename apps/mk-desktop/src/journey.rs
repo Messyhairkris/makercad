@@ -210,8 +210,8 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
             "Lay out the cuts",
             String::from("on your boards"),
             "so you know what to buy and how little is left over.",
+            Some(Act::Tab(Env::Stock)),
             None,
-            Some("P3"),
         ));
     }
     if !f.built {
@@ -363,9 +363,22 @@ mod tests {
 
     #[test]
     fn a_step_without_its_command_says_when_it_comes() {
-        let f = facts(true, true, true);
+        let f = Facts {
+            plan: true,
+            ..facts(true, true, true)
+        };
         let s = next_step("x", &f).unwrap();
+        assert_eq!(s.stage, Stage::Build);
         assert!(s.act.is_none() && s.comes_in.is_some(), "{f:?}");
+    }
+
+    /// Laying out the cuts opens Stock & Cut (doc 08, doc 20 step 3).
+    #[test]
+    fn laying_out_the_cuts_opens_stock_and_cut() {
+        let s = next_step("x", &facts(true, true, true)).unwrap();
+        assert_eq!(s.stage, Stage::Plan);
+        assert_eq!(s.act, Some(Act::Tab(Env::Stock)));
+        assert!(s.comes_in.is_none());
     }
 
     /// What it's made of is asked over the canvas too (doc 20): its step opens its panel.

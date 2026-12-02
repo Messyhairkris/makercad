@@ -26,6 +26,7 @@ pub mod sancho;
 pub mod scale_figure;
 pub mod shell;
 pub mod stage;
+pub mod stock_cut;
 pub mod theme;
 pub mod tools;
 pub mod view_cube;
@@ -96,6 +97,9 @@ pub struct Launch {
     pub direct: bool,
     /// Open an empty design, as a new project's first moment (`--blank`).
     pub blank: bool,
+    /// Open doc 08's dresser frame (18 pine parts) on the Stock & Cut tab (`--frame`, for
+    /// screenshots and reviews).
+    pub frame: bool,
     /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
     /// 2: the outline made solid) (`--journey N`).
     pub journey: usize,
@@ -201,6 +205,8 @@ pub struct MakerApp {
     steps_shown: bool,
     /// The open task panel, if any (doc 19 S2.4).
     task: Option<tools::TaskPanel>,
+    /// Stock & Cut for the open design: its parts, the stock, the cut plan (doc 08).
+    cut: Option<stock_cut::StockCut>,
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -270,6 +276,7 @@ impl MakerApp {
             guided,
             steps_shown,
             task: None,
+            cut: None,
             search: shell::Search::default(),
             examples,
             commands,
@@ -341,6 +348,18 @@ impl MakerApp {
         }
         if let Some(text) = app.launch.search.clone() {
             app.search.open_with(&text);
+        }
+        if app.launch.frame {
+            match design::Design::from_script("Dresser frame", &stock_cut::frame_script()) {
+                Ok(mut design) => {
+                    design.about = Some("The carcass frame of doc 08's dresser".into());
+                    app.design = Some(design);
+                    app.project = None;
+                    app.screen = Screen::Design;
+                    app.env = Env::Stock;
+                }
+                Err(e) => eprintln!("makercad: --frame did not build: {e}"),
+            }
         }
         if app.launch.blank {
             app.open_blank();
@@ -416,6 +435,77 @@ impl MakerApp {
             .map_or(self.units, Units::from_system)
     }
 
+    /// Works Stock & Cut out again when the design (or the stock) has changed since: the parts
+    /// by SolidCraft's measure, the workshop's lines (its file is read, never made here) and the
+    /// project's own, and what was chosen before (this session's, else the project's kept plan).
+    fn refresh_cut(&mut self) {
+        let Some(design) = self.design.as_mut() else {
+            self.cut = None;
+            return;
+        };
+        let stamp = design.edits();
+        let id = design.id();
+        if self.cut.as_ref().is_some_and(|c| c.stamp == stamp) {
+            return;
+        }
+        // Another design starts from its own project's plan, not this one's choices.
+        if self.cut.as_ref().is_some_and(|c| c.design != id) {
+            self.cut = None;
+        }
+        let parts = design.parts();
+        let workshop = quest_screen::library_path()
+            .filter(|path| path.exists())
+            .and_then(|path| mk_inventory::library::Library::open(&path).ok())
+            .and_then(|library| library.materials().ok())
+            .unwrap_or_default();
+        let entry = |name: &str| {
+            self.project.as_ref().and_then(|p| {
+                p.others
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, bytes)| bytes.clone())
+            })
+        };
+        let own: Vec<(String, u32)> = entry(quest_screen::INVENTORY_ENTRY)
+            .map(|bytes| {
+                workshop_screen::local_materials(&bytes)
+                    .into_iter()
+                    .map(|l| (l.said, l.qty))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (choices, kept) = match self.cut.take() {
+            Some(before) => (before.choices, before.kept),
+            None => match entry(stock_cut::PLAN_ENTRY) {
+                Some(bytes) => {
+                    let (choices, names) = stock_cut::read_plan(&bytes);
+                    (choices, Some(names))
+                }
+                None => (Default::default(), None),
+            },
+        };
+        let sources = stock_cut::sources(&workshop, &own);
+        let mut cut = stock_cut::StockCut::new(stamp, parts, sources, choices, kept);
+        cut.design = id;
+        self.cut = Some(cut);
+    }
+
+    /// "Keep this cut plan": the plan goes into the project (written on its next save), and the
+    /// strip's "Lay out the cuts" step is done. Returns what to tell the person.
+    fn keep_cut(&mut self) -> String {
+        let Some(cut) = self.cut.as_mut() else {
+            return "There is no cut plan to keep.".into();
+        };
+        let bytes = cut.keep();
+        match self.project.as_mut() {
+            Some(project) => {
+                put_entry(project, stock_cut::PLAN_ENTRY, bytes);
+                "Cut plan kept. Save (Ctrl+S) writes it into the project file.".into()
+            }
+            None => "Cut plan kept. Saving makes this a project, with the plan in it.".into(),
+        }
+    }
+
     /// Saves the open design as a project file (Ctrl+S); its first save makes the project.
     /// Returns what to tell the person.
     fn save_project(&mut self) -> String {
@@ -434,6 +524,13 @@ impl MakerApp {
                     self.project = Some(project);
                 }
                 Err(e) => return format!("Not saved: {e}"),
+            }
+        }
+        // A cut plan kept before the project existed goes into it now.
+        if let (Some(cut), Some(project)) = (self.cut.as_ref(), self.project.as_mut()) {
+            if cut.is_kept() {
+                let kept = stock_cut::plan_json(&cut.plan, &cut.sources, &cut.choices);
+                put_entry(project, stock_cut::PLAN_ENTRY, kept);
             }
         }
         let Some(project) = self.project.as_ref() else {
@@ -793,6 +890,10 @@ impl MakerApp {
             self.workshop = None;
             self.screen = self.workshop_from;
             self.refresh_workshop_counts();
+            // The stock may have changed: Stock & Cut works its plan out again.
+            if let Some(cut) = self.cut.as_mut() {
+                cut.stamp = 0;
+            }
         }
     }
 
@@ -1060,6 +1161,11 @@ impl MakerApp {
             outline: design.is_some_and(design::Design::has_outline),
             body: design.is_some_and(design::Design::has_body),
             material: design.is_some_and(design::Design::has_material),
+            // Laid out: a cut plan was kept for the parts the design has now.
+            plan: self
+                .cut
+                .as_ref()
+                .is_some_and(|c| c.is_kept() && design.is_some_and(|d| d.edits() == c.stamp)),
             ..journey::Facts::default()
         }
     }
@@ -1069,6 +1175,7 @@ impl MakerApp {
     /// the bottom (S4.4); SolidCraft's model view filling the rest, with the view bar and the
     /// title block on it. A tab whose environment comes later shows what it will do instead.
     fn design_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        self.refresh_cut();
         let p = self.look.palette();
         let env = self.env;
         let guided = self.guided;
@@ -1092,6 +1199,14 @@ impl MakerApp {
         let about = self.design.as_ref().and_then(|d| d.about.clone());
         let step = journey::next_step(&name, &facts);
         let states = journey::states(&name, &facts);
+        // Where the step is already being done, its own button is the one accent (S3.4).
+        let doing = if tool_open {
+            Some("Fill in the panel on the left, then press Enter")
+        } else if step.as_ref().and_then(|s| s.act) == Some(Act::Tab(env)) {
+            Some("Check what each part is cut from, then keep the cut plan")
+        } else {
+            None
+        };
         let units = self.units_now().key().to_string();
         let date = shell::today();
         let mut acts: Vec<Act> = Vec::new();
@@ -1144,7 +1259,7 @@ impl MakerApp {
                             &mut kit,
                             step.as_ref(),
                             steps_shown,
-                            tool_open,
+                            doing,
                         ))
                     });
                 let rail = shell::RailModel {
@@ -1181,6 +1296,7 @@ impl MakerApp {
         }
         let render_state = self.render_state.clone();
         let mut outcome = None;
+        let mut cut_action = None;
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
@@ -1255,6 +1371,11 @@ impl MakerApp {
                         egui::FontId::proportional(11.0),
                         p.muted,
                     );
+                } else if let (Env::Stock, Some(cut)) = (env, self.cut.as_mut()) {
+                    egui::Frame::new().fill(p.bg2).show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        cut_action = stock_cut::show(ui, cut, &p);
+                    });
                 } else {
                     egui::Frame::new().fill(p.bg2).show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
@@ -1265,6 +1386,18 @@ impl MakerApp {
             });
         if let Some(outcome) = outcome {
             self.finish_tool(outcome);
+        }
+        match cut_action {
+            Some(stock_cut::CutAction::Keep) => {
+                let said = self.keep_cut();
+                self.notice = Some((said, now + 6.0));
+            }
+            Some(stock_cut::CutAction::Workshop) => {
+                if let Some(e) = self.open_workshop(1) {
+                    self.notice = Some((e, now + 8.0));
+                }
+            }
+            None => {}
         }
         for act in acts {
             self.run(act, now);
@@ -1368,6 +1501,14 @@ impl MakerApp {
                     });
             }
         }
+    }
+}
+
+/// Puts `bytes` into the project as the entry `name`, in place of one already there.
+fn put_entry(project: &mut project_file::Project, name: &str, bytes: Vec<u8>) {
+    match project.others.iter_mut().find(|(n, _)| n == name) {
+        Some((_, old)) => *old = bytes,
+        None => project.others.push((name.to_string(), bytes)),
     }
 }
 
@@ -1588,6 +1729,12 @@ impl eframe::App for MakerApp {
             .filter(|_| design_open)
             .and_then(design::Design::sancho_height_mm);
         {
+            let meter = self
+                .cut
+                .as_ref()
+                .filter(|_| design_open)
+                .map(|c| c.plan.meter(&c.sources).join(" \u{b7} "))
+                .filter(|m| !m.is_empty());
             let status = shell::StatusModel {
                 units: self.units_now(),
                 document: self.project.is_some(),
@@ -1595,6 +1742,7 @@ impl eframe::App for MakerApp {
                 backend: &backend,
                 details: &details,
                 design: design_open,
+                meter: meter.as_deref(),
             };
             let mut kit = shell::Kit::new(self.look, &mut self.icons);
             egui::Panel::bottom("status")

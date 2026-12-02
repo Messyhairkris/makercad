@@ -101,6 +101,19 @@ pub struct Design {
     glide: Option<CameraAnim>,
     /// How high the last outline was drawn (mm).
     outline_z: f64,
+    /// A number that moves on every change (each command and each group, undo and redo
+    /// included), drawn from one counter for every design, so another design never has the same
+    /// one: what was worked out from it is stale when this moves.
+    edits: u64,
+    /// Which design this is, from the same counter: another design is another number.
+    id: u64,
+}
+
+/// Where [`Design::edits`] numbers come from.
+static EDITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_edit() -> u64 {
+    EDITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// How long the view must stay still before it is drawn with smooth edges.
@@ -184,6 +197,8 @@ impl Design {
             glide_to: None,
             glide: None,
             outline_z: 0.0,
+            edits: next_edit(),
+            id: next_edit(),
         };
         design.home_view();
         Ok(design)
@@ -246,6 +261,7 @@ impl Design {
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, String> {
         let result = self.session.execute(id, params).map_err(|e| e.to_string());
         self.body = has_bodies(&self.session);
+        self.edits = next_edit();
         self.scene_dirty = true;
         self.picture_dirty = true;
         result
@@ -255,6 +271,7 @@ impl Design {
     /// answer in a task panel is one step, the same as a feature). If any step fails, the design
     /// goes back to how it was before the first, undo history included, and the error is returned.
     pub fn run_group(&mut self, label: &str, steps: &[(&str, Value)]) -> Result<(), String> {
+        self.edits = next_edit();
         let mark = self.session.undo.len();
         let was_empty = design_box(&self.session).is_none();
         let checkpoint = self.session.checkpoint();
@@ -467,6 +484,30 @@ impl Design {
             mass_g: b.get("mass_g").and_then(Value::as_f64),
             material: b.get("material")?.as_str()?.to_string(),
         })
+    }
+
+    /// A number that moves on every edit, and is another number for another design.
+    pub fn edits(&self) -> u64 {
+        self.edits
+    }
+
+    /// Which design this is: another design (opened, or made new) has another number.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Every part as it is cut: its name, its box (thinnest side first) and its material, by
+    /// SolidCraft's own measure (Stock & Cut, doc 08). Hidden bodies are not parts.
+    pub fn parts(&mut self) -> Vec<crate::stock_cut::Part> {
+        let Ok(measured) = self
+            .session
+            .execute("inspect.measure", &serde_json::json!({}))
+        else {
+            return Vec::new();
+        };
+        let mut parts = crate::stock_cut::parts_from_measure(&measured);
+        parts.retain(|p| self.session.body_visible(&p.name));
+        parts
     }
 
     /// Whether any part has been said to be made of something (not SolidCraft's default).

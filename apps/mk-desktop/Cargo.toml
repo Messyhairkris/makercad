@@ -26,6 +26,8 @@ mk-probe = { path = "../../crates/mk-probe" }
 mk-log = { path = "../../crates/mk-log" }
 mk-assist = { path = "../../crates/mk-assist" }
 mk-inventory = { path = "../../crates/mk-inventory" }
+# Stock & Cut lays parts out on boards with it (doc 08 section 8.3).
+mk-nest = { path = "../../crates/mk-nest" }
 # The probe's child blocks on wgpu's adapter and device requests (eframe uses the same crate).
 pollster = "1"
 # The same eframe features as SolidCraft's app, so the compiled crates are shared.

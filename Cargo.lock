@@ -3374,6 +3374,7 @@ dependencies = [
  "mk-assist",
  "mk-inventory",
  "mk-log",
+ "mk-nest",
  "mk-probe",
  "mk-project",
  "mk-sancho",

@@ -213,7 +213,7 @@ const fn later(
 /// The modelling tools' note: they are the next step of P1.
 const TOOLS_NEXT: &str = "The modelling tools are the next part of P1, built on SolidCraft's \
                           own commands.";
-const STOCK_P3: &str = "Stock & Cut is P3: parts cut from the boards and sheets on your rack.";
+const STOCK_P3: &str = "Stock & Cut lays out cuts now; this part of it comes in P3.";
 
 /// Every command, in the order an empty search lists them. `examples` are SolidCraft's samples
 /// (name, one line), opened by [`Act::OpenExample`].
@@ -571,24 +571,22 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "P3",
             STOCK_P3,
         ),
-        later(
+        on_design(cmd(
             "stock.layout",
             "Cut layout",
             "Nesting",
-            "cut list nest saw plan",
+            "cut list nest saw plan waste meter",
             "Stock & Cut",
-            "P3",
-            STOCK_P3,
-        ),
-        later(
+            Act::Tab(Env::Stock),
+        )),
+        on_design(cmd(
             "stock.shopping",
             "Shopping list",
             "Bill of materials",
             "buy store hardware materials bom",
             "Stock & Cut",
-            "P3",
-            STOCK_P3,
-        ),
+            Act::Tab(Env::Stock),
+        )),
         later(
             "stock.offcut",
             "Keep the offcuts",
