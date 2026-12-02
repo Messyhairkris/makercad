@@ -324,7 +324,7 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             Act::Workshop,
         ),
         on_design(cmd(
-            "stock.material",
+            "app.materials",
             "What it's made of",
             "Physical material",
             "material made of wood plywood ply pine oak mdf acrylic pla petg steel aluminium \
@@ -333,7 +333,7 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             Act::OpenTool(crate::tools::Tool::Material),
         )),
         on_design(cmd(
-            "space.fit",
+            "app.fits",
             "Where it goes",
             "Space",
             "where it goes fits fit space alcove shelf room wall nook gap measure check size \

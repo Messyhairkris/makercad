@@ -1458,6 +1458,22 @@ impl MakerApp {
                 .exact_size(shell::TABS_H)
                 .frame(bar(p.bg2))
                 .show(ui, |ui| acts.extend(shell::env_tabs(ui, &mut kit, env)));
+            // The ribbon (S2.1): the Design tab's tools in their groups, the same commands as
+            // search and the keys. Guided and Direct both have it (S2.5).
+            if env == Env::Design {
+                if let Some(d) = design {
+                    let ribbon = shell::RibbonModel {
+                        open: self.task.as_ref().map(|t| t.tool),
+                        has_part: d.has_body(),
+                    };
+                    egui::Panel::top("ribbon")
+                        .exact_size(shell::RIBBON_H)
+                        .frame(bar(p.bg2))
+                        .show(ui, |ui| {
+                            acts.extend(shell::ribbon(ui, &mut kit, &self.commands, &ribbon))
+                        });
+                }
+            }
             // Guided adds exactly three things (S4.4): the rail, the strip and its why line.
             // Direct removes exactly those, and moves nothing else (S4.5, S2.5).
             if guided {

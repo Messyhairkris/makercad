@@ -18,7 +18,8 @@ use crate::commands::{self, Act, Command, Later, Units};
 use crate::environments::{Env, MORE};
 use crate::icons::Icons;
 use crate::journey::{Stage, State, Step};
-use crate::theme::{Look, Palette, ACCENT, SANCHO_INK};
+use crate::theme::{self, Look, Palette, ACCENT, SANCHO_INK};
+use crate::tools::Tool;
 
 /// The project bar's height.
 pub const BAR_H: f32 = 52.0;
@@ -30,6 +31,25 @@ pub const RAIL_W: f32 = 188.0;
 pub const STRIP_H: f32 = 76.0;
 /// The folded step strip's height (S10.10: one line).
 pub const STRIP_FOLDED_H: f32 = 30.0;
+/// The ribbon's height: a row of tools over their groups' names.
+pub const RIBBON_H: f32 = 56.0;
+
+/// The Design tab's ribbon (S2.1): the tools that exist, in the groups Fusion gives them, each
+/// group named in a maker's word.
+pub const DESIGN_RIBBON: &[(&str, &[Tool])] = &[
+    ("Sketch", &[Tool::Outline, Tool::Circle, Tool::Shape]),
+    ("Create", &[Tool::Solid, Tool::Hole]),
+    ("Modify", &[Tool::Round, Tool::Sizes]),
+    ("Choose", &[Tool::Material, Tool::Space]),
+];
+
+/// What the ribbon shows about the design.
+pub struct RibbonModel {
+    /// The tool whose panel is open: shown pressed.
+    pub open: Option<Tool>,
+    /// Whether there is a part (a hole, a round-over and a material need one).
+    pub has_part: bool,
+}
 
 /// What the shell's pieces draw with: the look's colours and the icons.
 pub struct Kit<'a> {
@@ -397,6 +417,70 @@ fn search_box(ui: &mut Ui, kit: &mut Kit<'_>) -> Response {
         );
     }
     response.on_hover_text("Command search: type what you want to do, in your own words (Ctrl+K)")
+}
+
+/// The ribbon under the tabs (S2.1): the tab's tools in named groups. Each is its command's icon,
+/// the same command search lists, with its name and its key on hover, so a click, a search and
+/// a key all run it (S6.1). The tool whose panel is open is shown pressed (a chip behind it:
+/// S3.10, never a colour); one that needs a part while there is none is dimmed, and says why.
+pub fn ribbon(
+    ui: &mut Ui,
+    kit: &mut Kit<'_>,
+    commands: &[Command],
+    m: &RibbonModel,
+) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        for (i, (group, tools)) in DESIGN_RIBBON.iter().enumerate() {
+            if i > 0 {
+                ui.separator();
+            }
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    for tool in tools.iter() {
+                        let wanted = Act::OpenTool(*tool);
+                        let Some(c) = commands.iter().find(|c| c.act == wanted) else {
+                            continue;
+                        };
+                        let dim = !m.has_part
+                            && matches!(tool, Tool::Hole | Tool::Round | Tool::Material);
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(36.0, 30.0), Sense::click());
+                        if m.open == Some(*tool) || response.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(theme::radius::SMALL),
+                                kit.p.chip,
+                            );
+                        }
+                        let icon = Rect::from_center_size(rect.center(), vec2(24.0, 24.0));
+                        kit.paint(ui, c.icon, icon, c.name, dim);
+                        let key = if c.key.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", c.key)
+                        };
+                        let tip = if dim {
+                            format!("{}{key}: it needs a part; draw the outline and make it solid first", c.name)
+                        } else {
+                            format!("{}{key}", c.name)
+                        };
+                        if response.on_hover_text(tip).clicked() {
+                            act = Some(c.act);
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(group.to_uppercase())
+                        .size(11.0)
+                        .color(kit.p.muted),
+                );
+            });
+        }
+    });
+    act
 }
 
 /// The environment tabs, and the "+ environment" menu of the others.
@@ -931,7 +1015,33 @@ pub fn title_block(ui: &Ui, kit: &Kit<'_>, canvas: Rect, m: &TitleModel<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::date_from_days;
+    use super::{date_from_days, DESIGN_RIBBON};
+    use crate::commands::{self, Act};
+
+    /// Every tool on the ribbon is a live command (the same as search and its key), drawn with
+    /// an icon the app ships, and none is on it twice.
+    #[test]
+    fn the_ribbon_is_the_commands_that_work() {
+        let all = commands::all(&[]);
+        let mut seen = Vec::new();
+        for (group, tools) in DESIGN_RIBBON {
+            for tool in tools.iter() {
+                let c = all
+                    .iter()
+                    .find(|c| c.act == Act::OpenTool(*tool))
+                    .unwrap_or_else(|| panic!("{group}: {tool:?} has no command"));
+                assert!(
+                    crate::icon_data::SVGS.iter().any(|(id, _)| *id == c.icon),
+                    "{}: no icon {}",
+                    c.name,
+                    c.icon
+                );
+                assert!(!seen.contains(tool), "{tool:?} twice");
+                seen.push(*tool);
+            }
+        }
+        assert_eq!(seen.len(), 9);
+    }
 
     #[test]
     fn days_become_calendar_dates() {
