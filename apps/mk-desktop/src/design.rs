@@ -109,7 +109,50 @@ pub struct Design {
     id: u64,
     /// The measuring system the bench's mat is ruled in (the project's).
     mat: mk_units::system::System,
+    /// Answers given outside the engine that Undo still covers ([`Answer`]), oldest first, each
+    /// with where the engine's history stood when it was given.
+    answers: Vec<Given>,
+    /// Answers Undo took back, for Redo, the last taken back last.
+    answers_undone: Vec<Given>,
 }
+
+/// An answer the journey takes outside SolidCraft's engine that Undo covers all the same (doc 19
+/// S10.13: every answer is one undo step), taken back and put back in turn with the engine's own
+/// steps. The app does the putting back ([`Design::undo`] hands it the answer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// What it is called and what it is for (the design's name and its one line), before the
+    /// answer and after it.
+    Intent {
+        before: (String, Option<String>),
+        after: (String, Option<String>),
+    },
+    /// A stage skipped (S5.4).
+    Skip(crate::journey::Stage),
+}
+
+impl Answer {
+    /// The step's name, for the undo button and the notice ("Undone: What it is for").
+    pub fn label(&self) -> String {
+        match self {
+            Answer::Intent { .. } => crate::journey::Stage::Intent.shown().to_string(),
+            Answer::Skip(stage) => format!("Skip \u{201c}{}\u{201d}", stage.shown()),
+        }
+    }
+}
+
+/// An answer, its name, and where the engine's history stood when it was given.
+#[derive(Clone, Debug)]
+struct Given {
+    answer: Answer,
+    label: String,
+    mark: Mark,
+}
+
+/// Where the engine's history stands for the part undo works on: how many steps it holds, and
+/// which is the newest (by the design it keeps). An answer is the newest step for as long as
+/// this has not moved.
+type Mark = (usize, usize);
 
 /// Where [`Design::edits`] numbers come from.
 static EDITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -202,6 +245,8 @@ impl Design {
             edits: next_edit(),
             id: next_edit(),
             mat: mk_units::system::System::Metric,
+            answers: Vec::new(),
+            answers_undone: Vec::new(),
         };
         design.home_view();
         Ok(design)
@@ -238,31 +283,94 @@ impl Design {
         self.set_camera(camera);
     }
 
-    /// What Undo would take back ("Bore"), if anything: the engine's own history.
+    /// What Undo would take back ("Bore", "What it is for"), if anything: the newest answer while
+    /// no step has been taken since it, else the engine's own history.
     pub fn undo_label(&self) -> Option<&str> {
-        step_label(&self.session.undo, self.session.history_part())
+        match self.answers.last() {
+            Some(given) if given.mark == self.mark() => Some(&given.label),
+            _ => step_label(&self.session.undo, self.session.history_part()),
+        }
     }
 
     /// What Redo would put back, if anything.
     pub fn redo_label(&self) -> Option<&str> {
-        step_label(&self.session.redo, self.session.history_part())
+        match self.answers_undone.last() {
+            Some(given) if given.mark == self.mark() => Some(&given.label),
+            _ => step_label(&self.session.redo, self.session.history_part()),
+        }
     }
 
-    /// Takes the last step back (the engine's `edit.undo`).
-    pub fn undo(&mut self) -> Result<(), String> {
+    /// Takes the last step back: the newest answer, when no step has been taken since it was
+    /// given, else the engine's last step (`edit.undo`). Returns the answer taken back, for the
+    /// app to put things as they were before it.
+    pub fn undo(&mut self) -> Result<Option<Answer>, String> {
+        if self.answers.last().is_some_and(|g| g.mark == self.mark()) {
+            if let Some(given) = self.answers.pop() {
+                let answer = given.answer.clone();
+                self.answers_undone.push(given);
+                self.edits = next_edit();
+                return Ok(Some(answer));
+            }
+        }
         self.execute("edit.undo", &Value::Object(Default::default()))
-            .map(|_| ())
+            .map(|_| None)
     }
 
-    /// Puts the last undone step back (`edit.redo`).
-    pub fn redo(&mut self) -> Result<(), String> {
+    /// Puts the last undone step back (an answer, or the engine's `edit.redo`). Returns the
+    /// answer put back, for the app to give it again.
+    pub fn redo(&mut self) -> Result<Option<Answer>, String> {
+        if self
+            .answers_undone
+            .last()
+            .is_some_and(|g| g.mark == self.mark())
+        {
+            if let Some(given) = self.answers_undone.pop() {
+                let answer = given.answer.clone();
+                self.answers.push(given);
+                self.edits = next_edit();
+                return Ok(Some(answer));
+            }
+        }
         self.execute("edit.redo", &Value::Object(Default::default()))
-            .map(|_| ())
+            .map(|_| None)
     }
 
-    /// Runs one command on the design (the engine's command surface) and redraws.
+    /// Records an answer given outside the engine as one undo step (see [`Answer`]). As after
+    /// any new step, what was undone before it can no longer be redone.
+    pub fn answered(&mut self, answer: Answer) {
+        let label = answer.label();
+        let mark = self.mark();
+        self.answers.push(Given {
+            answer,
+            label,
+            mark,
+        });
+        self.answers_undone.clear();
+        let part = self.session.history_part();
+        self.session.redo.retain(|step| step.part != part);
+        self.edits = next_edit();
+    }
+
+    /// Where the engine's history stands (see [`Mark`]).
+    fn mark(&self) -> Mark {
+        let part = self.session.history_part();
+        let steps = &self.session.undo;
+        let newest = steps
+            .iter()
+            .rev()
+            .find(|s| s.part == part)
+            .map_or(0, |s| Arc::as_ptr(&s.doc) as usize);
+        (steps.iter().filter(|s| s.part == part).count(), newest)
+    }
+
+    /// Runs one command on the design (the engine's command surface) and redraws. A new step
+    /// (not an undo or a redo) means an answer taken back can no longer be put back.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, String> {
+        let before = self.mark();
         let result = self.session.execute(id, params).map_err(|e| e.to_string());
+        if !matches!(id, "edit.undo" | "edit.redo") && self.mark() != before {
+            self.answers_undone.clear();
+        }
         self.body = has_bodies(&self.session);
         self.edits = next_edit();
         self.scene_dirty = true;
@@ -275,6 +383,7 @@ impl Design {
     /// goes back to how it was before the first, undo history included, and the error is returned.
     pub fn run_group(&mut self, label: &str, steps: &[(&str, Value)]) -> Result<(), String> {
         self.edits = next_edit();
+        let history = self.mark();
         let mark = self.session.undo.len();
         let was_empty = design_box(&self.session).is_none();
         let checkpoint = self.session.checkpoint();
@@ -297,6 +406,10 @@ impl Design {
             if let Some(step) = self.session.undo.get_mut(mark) {
                 step.label = label.to_string();
             }
+        }
+        // A new step: an answer taken back can no longer be put back.
+        if self.mark() != history {
+            self.answers_undone.clear();
         }
         self.body = has_bodies(&self.session);
         // The first thing drawn changes the stage (a small part gets the bench under it), so the
@@ -1706,6 +1819,65 @@ mod tests {
         assert_eq!(to.distance, before.distance, "and how near it is");
         d.glide(|d| d.look_from(StandardView::Front));
         assert!(d.glide_to.expect("the newer turn").back().y < -0.999);
+    }
+
+    /// An answer given outside the engine (a skip, what it is for) is one undo step too, taken
+    /// back and put back in turn with the engine's own (doc 19 S10.13).
+    #[test]
+    fn an_answer_is_an_undo_step_in_turn_with_the_engines() {
+        use crate::journey::{Stage, OUTLINE_VERB, SOLID_VERB};
+        let skip_label = "Skip \u{201c}What it's made of\u{201d}";
+        let mut d = blank();
+        let skip = Answer::Skip(Stage::Material);
+        d.answered(skip.clone());
+        assert_eq!(
+            d.undo_label(),
+            Some(skip_label),
+            "an answer on an empty design"
+        );
+        d.draw_outline((0.0, 0.0), 300.0, 200.0).expect("draws");
+        let named = Answer::Intent {
+            before: ("Spice rack".into(), None),
+            after: ("Rack".into(), Some("Holds jars".into())),
+        };
+        d.answered(named.clone());
+        d.make_solid(18.0).expect("pulls up");
+        assert_eq!(d.undo_label(), Some(SOLID_VERB));
+
+        // Back: the body, the intent, the outline, the skip; then nothing.
+        assert_eq!(d.undo(), Ok(None));
+        assert!(!d.has_body());
+        assert_eq!(d.undo_label(), Some("What it is for"));
+        assert_eq!(d.undo(), Ok(Some(named.clone())));
+        assert_eq!(d.undo_label(), Some(OUTLINE_VERB));
+        assert_eq!(d.undo(), Ok(None));
+        assert!(!d.has_outline());
+        assert_eq!(d.undo(), Ok(Some(skip.clone())));
+        assert_eq!(d.undo_label(), None);
+
+        // Forward again, in the same order.
+        assert_eq!(d.redo_label(), Some(skip_label));
+        assert_eq!(d.redo(), Ok(Some(skip.clone())));
+        assert_eq!(d.redo(), Ok(None));
+        assert!(d.has_outline());
+        assert_eq!(d.redo_label(), Some("What it is for"));
+        assert_eq!(d.redo(), Ok(Some(named)));
+        assert_eq!(d.redo(), Ok(None));
+        assert!(d.has_body());
+
+        // A new step after an answer was taken back: it can no longer be put back, as with any
+        // step undone before a new one.
+        assert_eq!(d.undo(), Ok(None));
+        assert!(d.undo().expect("the intent").is_some());
+        d.make_solid(10.0).expect("pulls up again");
+        assert_eq!(d.redo_label(), None);
+        // And a new answer clears what the engine could redo.
+        assert_eq!(d.undo(), Ok(None));
+        assert_eq!(d.redo_label(), Some(SOLID_VERB));
+        d.answered(skip);
+        assert_eq!(d.redo_label(), None);
+        assert!(d.redo().is_err(), "nothing to put back");
+        assert!(!d.has_body());
     }
 
     /// The journey's first two tools on an empty design, as a person would run them: an outline,

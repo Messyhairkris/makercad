@@ -208,6 +208,11 @@ pub fn when_window(
     action
 }
 
+/// The small radius (S3.7), for a stock line's picture.
+fn theme_small() -> egui::CornerRadius {
+    egui::CornerRadius::same(crate::theme::radius::SMALL)
+}
+
 /// How a tool is named on screen: the taxonomy's name for its kind, else what it was called.
 fn tool_name(tool: &Tool) -> &str {
     taxonomy::tool(&tool.kind).map_or(tool.label.as_str(), |t| t.name)
@@ -1504,16 +1509,23 @@ fn stock_line(
                     .image(texture.id(), rect, uv, egui::Color32::WHITE);
             }
             (None, Some(k)) => {
-                ui.painter()
-                    .rect_filled(rect, 6.0, crate::theme::material_swatch(k.color));
+                // No photo: the kind's colour and its hatch (S3.13).
+                crate::hatch::paint(
+                    ui.painter(),
+                    rect,
+                    theme_small(),
+                    crate::theme::material_swatch(k.color),
+                    crate::hatch::of(Some(k)),
+                    crate::theme::INK,
+                );
             }
             (None, None) => {
-                ui.painter().rect_filled(rect, 6.0, p.chip);
+                ui.painter().rect_filled(rect, theme_small(), p.chip);
             }
         }
         ui.painter().rect_stroke(
             rect,
-            6.0,
+            theme_small(),
             Stroke::new(1.0, p.line),
             egui::StrokeKind::Inside,
         );

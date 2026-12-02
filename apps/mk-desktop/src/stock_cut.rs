@@ -35,6 +35,7 @@ use mk_inventory::quickadd::{quick_add, Item, Kind as Form};
 use mk_units::system::{show as show_length, System};
 use serde_json::{json, Value};
 
+use crate::hatch;
 use crate::materials;
 use crate::money::{self, Money};
 use crate::quest_screen::{accent_button, card, muted, plain_button};
@@ -255,6 +256,16 @@ impl Source {
     /// The colour its parts are drawn in: the kind's, else wood.
     fn colour(&self) -> egui::Color32 {
         materials::kind(&self.kind_name).map_or(theme::WOOD, |k| theme::material_swatch(k.color))
+    }
+
+    /// The hatch its parts are drawn with (S3.13): the kind's; a board of no known kind is drawn
+    /// as wood, like its colour, and a sheet of none plain.
+    fn hatch(&self) -> hatch::Hatch {
+        match (materials::kind(&self.kind_name), self.shape) {
+            (Some(k), _) => hatch::of(Some(k)),
+            (None, Shape::Board { .. }) => hatch::Hatch::Grain,
+            (None, Shape::Sheet { .. }) => hatch::Hatch::Plain,
+        }
     }
 }
 
@@ -1173,14 +1184,25 @@ pub fn budget_words(b: &Budget, to_spend: &[Money], unpriced: bool) -> (String, 
                 ),
                 true,
             )
-        } else {
+        } else if unpriced {
             (
-                format!("Only what you have: nothing to buy.{unknown}"),
-                false,
+                "Only what you have: some things would need buying, with no price yet.".to_string(),
+                true,
             )
+        } else {
+            ("Only what you have: nothing to buy.".to_string(), false)
         };
     }
     let cap = b.cap_minor as f64 / 100.0;
+    if spend < 0.005 {
+        let cap = money::say(cap, &symbol);
+        let words = if unpriced {
+            format!("Budget: {cap}. What is to buy has no price yet.")
+        } else {
+            format!("Budget: {cap}, and nothing to buy.")
+        };
+        return (words, false);
+    }
     let mut words = format!(
         "Budget: about {} to buy, of {}.",
         money::say(spend, &symbol),
@@ -1695,7 +1717,9 @@ fn draw_piece(
                 vec2(c.length as f32 * scale, c.width as f32 * scale)
             },
         );
-        painter.rect_filled(r, 0.0, s.colour());
+        // Each part in its kind's colour and hatch: the grain runs along a board (S3.13).
+        let square = egui::CornerRadius::ZERO;
+        hatch::paint(&painter, r, square, s.colour(), s.hatch(), theme::INK);
         painter.rect_stroke(r, 0.0, Stroke::new(1.5, p.ink), egui::StrokeKind::Inside);
         // A material's colour is light in every look: the name on it is in dark ink.
         let galley =
@@ -2305,6 +2329,21 @@ mod tests {
         let (words, over) = budget_words(&cap("$150"), &spend("$9.07"), false);
         assert_eq!(words, "Budget: about $9.07 to buy, of $150.00.");
         assert!(!over);
+        // Everything from the rack (seen on the frame's screen as "about $-0.00 to buy").
+        let (words, over) = budget_words(&cap("$50"), &[], false);
+        assert_eq!(words, "Budget: $50.00, and nothing to buy.");
+        assert!(!over);
+        // Things to buy with no price are not "nothing to buy".
+        let (words, _) = budget_words(&cap("$50"), &[], true);
+        assert_eq!(words, "Budget: $50.00. What is to buy has no price yet.");
+        let only = budget_from("", true, "USD").unwrap().unwrap();
+        assert_eq!(
+            budget_words(&only, &[], true),
+            (
+                "Only what you have: some things would need buying, with no price yet.".to_string(),
+                true
+            )
+        );
         let (words, over) = budget_words(&cap("$150"), &spend("$130"), false);
         assert!(words.ends_with("That is most of it.") && !over, "{words}");
         let (words, over) = budget_words(&cap("$150"), &spend("$160"), true);

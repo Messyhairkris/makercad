@@ -17,6 +17,8 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{edge_segments, Edges, PickedEdge, Pull, Size, Top};
+use crate::drafting;
+use crate::hatch;
 use crate::materials::{self, Kind};
 use crate::quantity;
 use crate::quest_screen::{accent_button, plain_button};
@@ -230,7 +232,8 @@ pub struct TaskPanel {
 pub const NOTHING_TO_MAKE_OF: &str =
     "There is no part to say the material of yet: draw the outline and make it solid first.";
 
-/// A material swatch: its colour, its name, picked or not. A click picks it.
+/// A material swatch: its colour and its hatch (S3.13), its name, picked or not. A click picks
+/// it.
 fn swatch(ui: &mut Ui, p: &Palette, kind: &Kind, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(128.0, 26.0), egui::Sense::click());
     let painter = ui.painter_at(rect);
@@ -238,10 +241,19 @@ fn swatch(ui: &mut Ui, p: &Palette, kind: &Kind, on: bool) -> egui::Response {
         painter.rect_filled(rect, CornerRadius::same(theme::radius::SMALL), p.chip);
     }
     let chip = egui::Rect::from_min_size(rect.min + vec2(4.0, 5.0), vec2(16.0, 16.0));
-    painter.rect(
+    let round = CornerRadius::same(theme::radius::SMALL);
+    let fill = theme::material_swatch(kind.color);
+    hatch::paint(
+        &painter,
         chip,
-        CornerRadius::same(theme::radius::SMALL),
-        theme::material_swatch(kind.color),
+        round,
+        fill,
+        hatch::of(Some(kind)),
+        theme::INK,
+    );
+    painter.rect_stroke(
+        chip,
+        round,
         Stroke::new(theme::line::HAIR, p.line),
         egui::StrokeKind::Inside,
     );
@@ -1055,16 +1067,19 @@ pub fn frame(p: &Palette) -> Frame {
 pub const WIDTH: f32 = 300.0;
 
 /// Paints what `panel` would make, before it is made (S10.3: an answer has a visible consequence
-/// at once), in dashed ink with its sizes in the project's system:
+/// at once), in dashed ink, its sizes drawn as dimensions (S3.14) in the project's system:
 ///
-/// * the outline: its rectangle on the bench top, its width beside one edge and its depth beside
-///   the next;
-/// * a circle: its ring on the bench top, and how wide it is;
-/// * a hole: its circle on the part's top, and the two lines you would mark it out with, from the
-///   left edge and from the front edge, each with its distance.
+/// * the outline: its rectangle on the bench top, its width along the front edge and its depth
+///   along the right-hand one;
+/// * a shape from points: its corners so far, and the length of the side the next click adds;
+/// * a circle: its ring on the bench top, and its width across it;
+/// * a hole: its circle on the part's top with a centre mark, its distance from the left edge and
+///   from the front edge along the lines you would mark it out with, and its size on a leader;
+/// * a round-over: the edges it takes, heavy, and its size on a leader.
 ///
-/// `to_screen` places a point of the design (mm) in the view; nothing is painted while a point it
-/// needs is out of sight.
+/// A dimension stands off the part with its extension lines along the part's own sides, so it
+/// reads at any angle. `to_screen` places a point of the design (mm) in the view; nothing is
+/// painted while a point it needs is out of sight.
 pub fn paint_preview(
     painter: &egui::Painter,
     panel: &TaskPanel,
@@ -1079,25 +1094,27 @@ pub fn paint_preview(
             5.0,
         ));
     };
-    // A label that would cover one already written is left out: at a distance the sizes are in
-    // the panel anyway, and a pile of words over a small part reads as nothing.
+    // A dimension or note whose words would cover one already written is left out (see
+    // `drafting::dimension`).
     let mut placed: Vec<egui::Rect> = Vec::new();
-    let mut label = |centre: egui::Pos2, mm: f64, words: &str| {
-        let text = format!("{}{words}", system::show(mm, panel.system));
-        let font = egui::FontId::monospace(theme::size::LABEL);
-        let galley = painter.layout_no_wrap(text, font, p.ink);
-        let at = egui::Rect::from_center_size(centre, galley.size());
-        let backing = at.expand(3.0);
-        if placed.iter().any(|r| r.intersects(backing)) {
-            return;
+    let size = |mm: f64| system::show(mm, panel.system);
+    // The way a step of `d` (mm, level) from `q` runs on the screen: where an extension line
+    // from `q` goes, so that it follows the part's own sides even when the part is seen at an
+    // angle. `None` when the step is out of sight or seen end on.
+    let way = |q: (f64, f64, f64), d: (f64, f64)| -> Option<egui::Vec2> {
+        let a = to_screen(q)?;
+        let b = to_screen((q.0 + d.0, q.1 + d.1, q.2))?;
+        let v = b - a;
+        if v.length() > 1e-3 {
+            Some(v.normalized())
+        } else {
+            None
         }
-        placed.push(backing);
-        painter.rect_filled(backing, CornerRadius::same(theme::radius::SMALL), p.panel);
-        painter.galley(at.min, galley, p.ink);
     };
     if let Some(((cx, cy), w, d)) = panel.preview() {
         let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - d / 2.0, cy + d / 2.0);
-        let Some(c) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let Some(c) = corners
             .map(|(x, y)| to_screen((x, y, panel.level)))
             .into_iter()
             .collect::<Option<Vec<_>>>()
@@ -1107,10 +1124,21 @@ pub fn paint_preview(
         let mut ring = c.clone();
         ring.push(c[0]);
         dashed(&ring);
-        let middle = c.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2()) / 4.0;
-        for (a, b, mm) in [(c[0], c[1], w), (c[1], c[2], d)] {
-            let mid = a + (b - a) / 2.0;
-            label(mid + (mid.to_vec2() - middle).normalized() * 16.0, mm, "");
+        let middle = (c.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2()) / 4.0).to_pos2();
+        // The width out in front of the front edge, the depth out to the right of the right one.
+        for (i, j, step, mm) in [(0, 1, (0.0, -10.0), w), (1, 2, (10.0, 0.0), d)] {
+            let square = drafting::outward(c[i], c[j], middle);
+            let out =
+                |k: usize| way((corners[k].0, corners[k].1, panel.level), step).unwrap_or(square);
+            drafting::dimension(
+                painter,
+                p,
+                (c[i], c[j]),
+                (out(i), out(j)),
+                drafting::OFF,
+                &size(mm),
+                &mut placed,
+            );
         }
     }
     if panel.tool == Tool::Shape {
@@ -1134,7 +1162,31 @@ pub fn paint_preview(
                     painter.line_segment([a, b], Stroke::new(theme::line::HAIR, p.ink));
                     let mm = (next.0 - last.0).hypot(next.1 - last.1);
                     if mm > 0.0 {
-                        label(a + (b - a) / 2.0 + vec2(0.0, -12.0), mm, "");
+                        // Its length, stood off on the outside of the corners so far.
+                        let k = panel.corners.len() as f64;
+                        let (sx, sy) = panel
+                            .corners
+                            .iter()
+                            .fold((0.0, 0.0), |s, q| (s.0 + q.0, s.1 + q.1));
+                        let (mx, my) = ((last.0 + next.0) / 2.0, (last.1 + next.1) / 2.0);
+                        let s = 10.0 / mm;
+                        let mut step = (-(next.1 - last.1) * s, (next.0 - last.0) * s);
+                        if (mx - sx / k) * step.0 + (my - sy / k) * step.1 < 0.0 {
+                            step = (-step.0, -step.1);
+                        }
+                        let middle = shown.iter().fold(vec2(0.0, 0.0), |s, q| s + q.to_vec2())
+                            / shown.len() as f32;
+                        let square = drafting::outward(a, b, middle.to_pos2());
+                        let out = |q: (f64, f64)| way((q.0, q.1, z), step).unwrap_or(square);
+                        drafting::dimension(
+                            painter,
+                            p,
+                            (a, b),
+                            (out(last), out(next)),
+                            drafting::OFF,
+                            &size(mm),
+                            &mut placed,
+                        );
                     }
                 }
             }
@@ -1152,8 +1204,11 @@ pub fn paint_preview(
             return;
         };
         dashed(&ring);
-        if let Some(rim) = to_screen((x + r, y, panel.level)) {
-            label(rim + vec2(44.0, 0.0), across, " across");
+        // Its width across it, through its middle, the arrows touching the rim.
+        let rim = |side: f64| to_screen((x + side * r, y, panel.level));
+        if let (Some(a), Some(b)) = (rim(-1.0), rim(1.0)) {
+            let none = (egui::Vec2::ZERO, egui::Vec2::ZERO);
+            drafting::dimension(painter, p, (a, b), none, 0.0, &size(across), &mut placed);
         }
     }
     if let (Some(((x, y, z), diameter)), Some(top)) = (panel.hole_preview(), &panel.top) {
@@ -1175,19 +1230,29 @@ pub fn paint_preview(
             painter.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], ink);
             painter.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], ink);
         }
+        // Where it goes: from the left edge and from the front edge to the centre mark, along the
+        // two lines you would mark it out with. Its size hangs on a leader from the rim.
         let marks = [
-            ((top.min.0, y), x - top.min.0, " from the left"),
-            ((x, top.min.1), y - top.min.1, " from the front"),
+            ((top.min.0, y), x - top.min.0),
+            ((x, top.min.1), y - top.min.1),
         ];
-        for ((ex, ey), mm, words) in marks {
-            let (Some(edge), Some(middle)) = (to_screen((ex, ey, z)), to_screen((x, y, z))) else {
-                continue;
-            };
-            dashed(&[edge, middle]);
-            label(edge + (middle - edge) / 2.0 + vec2(0.0, -12.0), mm, words);
+        for ((ex, ey), mm) in marks {
+            if let (Some(edge), Some(middle)) = (to_screen((ex, ey, z)), to_screen((x, y, z))) {
+                let none = (egui::Vec2::ZERO, egui::Vec2::ZERO);
+                drafting::dimension(
+                    painter,
+                    p,
+                    (edge, middle),
+                    none,
+                    0.0,
+                    &size(mm),
+                    &mut placed,
+                );
+            }
         }
         if let Some(rim) = to_screen((x + r, y, z)) {
-            label(rim + vec2(34.0, 0.0), diameter, " hole");
+            let note = format!("{} hole", size(diameter));
+            drafting::leader(painter, p, rim, &note, &mut placed);
         }
     }
     // The edge under the pointer, which a click would pick: a plain line, lighter than a pick.
@@ -1226,7 +1291,8 @@ pub fn paint_preview(
             }
         }
         if let Some(at) = first {
-            label(at + vec2(0.0, 16.0), radius_mm, " round");
+            let note = format!("{} round", size(radius_mm));
+            drafting::leader(painter, p, at, &note, &mut placed);
         }
     }
 }

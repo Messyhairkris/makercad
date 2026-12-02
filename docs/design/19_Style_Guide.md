@@ -551,9 +551,17 @@ Not built yet, in the order the journey needs them:
 3. Skipping a step recorded in the project log (S5.4, S10.11) and undo covering answers (S10.13).
    *Skipping is built (2026-12-01)*: "Skip this step" on the strip, a line in `log/steps.jsonl`,
    the rail's dash, and the cost said once. Undo already covers the modelling and material
-   answers; the "what it is for" answer and a skip are not undo steps yet.
+   answers; *since 2026-12-02 the "what it is for" answer and a skip are undo steps too*, taken
+   back and put back in turn with the engine's own (an undone skip is an "unskipped" line in the
+   log, which is only ever added to).
 4. The browser tree, the timeline, ribbon groups under the tabs, the marking menu and the
    Fusion shortcuts (S2.1, S6.3, S6.4). *The shortcuts for the tools that exist are built
    (2026-12-02)*: R, C, L, D, E, H, F, F6 and S.
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
-   (S8.1); graph paper on the floor stage (SolidCraft draws that grid today).
+   (S8.1); graph paper on the floor stage (SolidCraft draws that grid today). *Drawn dimensions
+   are built for the tools' previews (2026-12-02)*: extension lines, arrowheads and a mono number
+   on the line (`drafting.rs`), and leaders for a hole's and a round-over's size; dimensions on a
+   finished part are not. *Hatching is built for the flat drawings (2026-12-02)*: the material
+   swatches, a stock line's picture and every part in Stock & Cut's cut drawings carry their
+   kind's hatch (`hatch.rs`: grain along a board, ply cross-hatched, MDF and cardboard dotted,
+   metal at 45 degrees); the model in the 3D view still shows the kind's colour only.

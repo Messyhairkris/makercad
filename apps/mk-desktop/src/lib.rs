@@ -9,9 +9,11 @@
 
 pub mod commands;
 pub mod design;
+pub mod drafting;
 pub mod environments;
 pub mod findings_panel;
 pub mod graphics;
+pub mod hatch;
 pub mod home;
 mod icon_data;
 pub mod icons;
@@ -877,9 +879,11 @@ impl MakerApp {
             Act::Later(l) if l.phase == "now" => say(format!("{}: {}", l.what, l.note), 6.0),
             Act::Later(l) => say(format!("{} comes in {}. {}", l.what, l.phase, l.note), 7.0),
             Act::Skip(stage) => {
-                // Silent, like advancing (S5.6): the strip shows the next step.
-                if self.design.is_some() && stage.skippable() {
-                    self.log_step("skipped", stage);
+                // Silent, like advancing (S5.6): the strip shows the next step. One undo step
+                // (S10.13), which Undo takes back with a line of its own in the log.
+                if let Some(d) = self.design.as_mut().filter(|_| stage.skippable()) {
+                    d.answered(design::Answer::Skip(stage));
+                    self.log_step(journey::SKIPPED, stage);
                     self.task = None;
                 }
             }
@@ -907,17 +911,21 @@ impl MakerApp {
             }
             Act::Undo | Act::Redo => {
                 if let Some(d) = self.design.as_mut() {
-                    let (label, result, done) = if act == Act::Undo {
+                    let undo = act == Act::Undo;
+                    let (label, result, done) = if undo {
                         (d.undo_label().map(str::to_string), d.undo(), "Undone")
                     } else {
                         (d.redo_label().map(str::to_string), d.redo(), "Redone")
                     };
                     self.env = Env::Design;
+                    if let Ok(Some(answer)) = &result {
+                        self.answer_again(answer, undo);
+                    }
                     match (result, label) {
-                        (Ok(()), Some(label)) => {
+                        (Ok(_), Some(label)) => {
                             self.notice = Some((format!("{done}: {label}"), now + 3.0))
                         }
-                        (Ok(()), None) => {}
+                        (Ok(_), None) => {}
                         (Err(e), _) => self.notice = Some((e, now + 5.0)),
                     }
                 }
@@ -1352,7 +1360,7 @@ impl MakerApp {
         let told = journey::read_steps(&self.steps_log()).1;
         let here = step.as_ref().map(|s| s.stage);
         if let Some(was) = self.telling.filter(|was| Some(*was) != here) {
-            self.log_step("told", was);
+            self.log_step(journey::TOLD, was);
             self.telling = None;
         }
         let note = here
@@ -1644,13 +1652,17 @@ impl MakerApp {
             tools::Outcome::Shape { corners } => design.draw_shape_at(&corners, level),
             // What it's made of: the look and the weight change at once (S10.9, doc 20).
             tools::Outcome::Material { kind } => design.make_of(kind),
-            // What it is for: the title block changes at once (S10.9); the project keeps it.
+            // What it is for: the title block changes at once (S10.9); the project keeps it. A
+            // changed answer is one undo step (S10.13).
             tools::Outcome::Intent { name, goal } => {
-                design.name = name.clone();
-                design.about = Some(goal.clone());
-                if let Some(project) = self.project.as_mut() {
-                    project.intent.name = name;
-                    project.intent.goal = goal;
+                let before = (design.name.clone(), design.about.clone());
+                let after = (name, Some(goal));
+                if before != after {
+                    design.answered(design::Answer::Intent {
+                        before,
+                        after: after.clone(),
+                    });
+                    self.say_intent(after);
                 }
                 Ok(())
             }
@@ -1664,6 +1676,39 @@ impl MakerApp {
                          sizes, or undo the last step and try again."
                     ));
                 }
+            }
+        }
+    }
+
+    /// Puts what it is called and what it is for where they show and where they are kept: the
+    /// design's title block and the project's intent (written on its next save).
+    fn say_intent(&mut self, (name, about): (String, Option<String>)) {
+        if let Some(project) = self.project.as_mut() {
+            project.intent.name = name.clone();
+            project.intent.goal = about
+                .clone()
+                .unwrap_or_else(|| project_file::UNSTATED_GOAL.to_string());
+        }
+        if let Some(design) = self.design.as_mut() {
+            design.name = name;
+            design.about = about;
+        }
+    }
+
+    /// Takes an answer back (Undo) or gives it again (Redo) where the app keeps it: the intent
+    /// as it was, or a line in the steps' log (the log is only ever added to).
+    fn answer_again(&mut self, answer: &design::Answer, undo: bool) {
+        match answer {
+            design::Answer::Intent { before, after } => {
+                self.say_intent(if undo { before } else { after }.clone());
+            }
+            design::Answer::Skip(stage) => {
+                let what = if undo {
+                    journey::UNSKIPPED
+                } else {
+                    journey::SKIPPED
+                };
+                self.log_step(what, *stage);
             }
         }
     }

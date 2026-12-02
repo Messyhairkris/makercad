@@ -58,8 +58,10 @@ pub fn read(text: &str) -> Option<Money> {
     (amount.is_finite() && amount >= 0.0).then_some(Money { amount, currency })
 }
 
-/// An amount as a person reads it: "$3.40", "£52.00", "3.50 EUR", "3.40".
+/// An amount as a person reads it: "$3.40", "£52.00", "3.50 EUR", "3.40". Nothing is "$0.00",
+/// never "$-0.00" (a sum of no amounts is minus zero in Rust's floats).
 pub fn say(amount: f64, currency: &str) -> String {
+    let amount = if amount.abs() < 0.005 { 0.0 } else { amount };
     let symbol = currency.chars().count() == 1;
     match (currency.is_empty(), symbol) {
         (true, _) => format!("{amount:.2}"),
@@ -178,6 +180,8 @@ mod tests {
         assert_eq!(say(3.4, "$"), "$3.40");
         assert_eq!(say(3.5, "EUR"), "3.50 EUR");
         assert_eq!(say(3.0, ""), "3.00");
+        let none: f64 = std::iter::empty::<f64>().sum();
+        assert_eq!(say(none, "$"), "$0.00", "not $-0.00");
         let a = read("$3.40").unwrap();
         let b = read("\u{a3}4").unwrap();
         let t = totals([&a.times(2.0), &b, &a]);

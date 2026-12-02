@@ -124,6 +124,11 @@ impl Stages {
     pub fn with(self, stage: Stage) -> Self {
         Self(self.0 | Self::bit(stage))
     }
+
+    /// The set without `stage`.
+    pub fn without(self, stage: Stage) -> Self {
+        Self(self.0 & !Self::bit(stage))
+    }
 }
 
 /// What the project knows, read from the project file and the design. Each is a plain fact.
@@ -291,17 +296,25 @@ pub fn next_step(name: &str, f: &Facts) -> Option<Step> {
     None
 }
 
-/// Where the project keeps its steps' log (S5.4): one JSON line per stage skipped, and per skip
-/// whose cost has been told (S10.11), so neither is asked or said again.
+/// Where the project keeps its steps' log (S5.4): one JSON line per stage skipped, per skip
+/// taken back by Undo, and per skip whose cost has been told (S10.11), so none is asked or said
+/// again. The log is only ever added to: an undone skip is a line of its own.
 pub const STEPS_ENTRY: &str = "log/steps.jsonl";
+
+/// A stage skipped, in the steps' log.
+pub const SKIPPED: &str = "skipped";
+/// A skip taken back (Undo), in the steps' log.
+pub const UNSKIPPED: &str = "unskipped";
+/// A skip whose cost was said, in the steps' log.
+pub const TOLD: &str = "told";
 
 /// One line of the steps' log: `{"at":"2026-12-01","skipped":"material"}`.
 pub fn step_line(what: &str, stage: Stage, day: &str) -> String {
     serde_json::json!({ "at": day, (what): stage.key() }).to_string() + "\n"
 }
 
-/// The stages the log says were skipped, and the ones whose cost was told. Lines it cannot read
-/// are passed over.
+/// The stages the log says are skipped (a skip, unless a later line took it back), and the ones
+/// whose cost was told. Lines it cannot read are passed over.
 pub fn read_steps(log: &[u8]) -> (Stages, Stages) {
     let mut skipped = Stages::default();
     let mut told = Stages::default();
@@ -310,10 +323,13 @@ pub fn read_steps(log: &[u8]) -> (Stages, Stages) {
             continue;
         };
         let stage = |k: &str| v[k].as_str().and_then(Stage::from_key);
-        if let Some(st) = stage("skipped") {
+        if let Some(st) = stage(SKIPPED) {
             skipped = skipped.with(st);
         }
-        if let Some(st) = stage("told") {
+        if let Some(st) = stage(UNSKIPPED) {
+            skipped = skipped.without(st);
+        }
+        if let Some(st) = stage(TOLD) {
             told = told.with(st);
         }
     }
@@ -496,6 +512,24 @@ mod tests {
         assert!(told.has(Stage::Plan) && !told.has(Stage::Material));
         assert_eq!(read_steps(b""), (Stages::default(), Stages::default()));
         assert!(step_line("skipped", Stage::Log, "d").ends_with("\"skipped\":\"log\"}\n"));
+    }
+
+    /// Undo takes a skip back with a line of its own; the log is only ever added to.
+    #[test]
+    fn an_unskipped_line_takes_a_skip_back_until_it_is_skipped_again() {
+        let mut log = step_line(SKIPPED, Stage::Material, "d").into_bytes();
+        log.extend(step_line(SKIPPED, Stage::Log, "d").into_bytes());
+        log.extend(step_line(UNSKIPPED, Stage::Material, "d").into_bytes());
+        let (skipped, _) = read_steps(&log);
+        assert!(!skipped.has(Stage::Material) && skipped.has(Stage::Log));
+        log.extend(step_line(SKIPPED, Stage::Material, "d").into_bytes());
+        assert!(read_steps(&log).0.has(Stage::Material));
+        let all = Stages::default().with(Stage::Plan).with(Stage::Build);
+        assert_eq!(
+            all.without(Stage::Plan),
+            Stages::default().with(Stage::Build)
+        );
+        assert_eq!(all.without(Stage::Log), all);
     }
 
     /// The cost of a skip is said in terms of the work, at the step it matters to (S10.11).
