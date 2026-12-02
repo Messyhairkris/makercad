@@ -207,20 +207,28 @@ Suggested order, each a step of the strip (doc 19 S10.5):
    and when); the shopping list priced "about" from the last price paid for the same line, scaled by
    length or area, with totals per currency and what the stock used is worth; "On order" kept with
    the plan; "Bought" adds the line to the workshop with its price, written so quick-add reads it
-   back. *Not yet*: a supplier's price list (CSV), comparing places to buy, pieces and offcuts as
-   their own lines, kerf from the tool used, turning parts across the grain, shaped parts.
+   back. *Then (2026-12-02)*: how many to make; "Cut with", the workshop's saws, each with its
+   typical kerf, laying the cuts out again; "We've cut it", which takes the boards and sheets used
+   off the rack and puts each offcut kept on it as a line of one (D37's piece, for now); "Print the
+   cut list", every board and sheet to scale as a PDF to print, compared byte for byte with a golden
+   copy. *Not yet*: a supplier's price list (CSV), comparing places to buy, reading a pasted product
+   link (D39), a sheet's offcuts, shaped parts. Turning parts on a sheet that has no grain was looked
+   at and left: the strip layout gives the same count turned or not for parts of one size.
+5. **Joinery v1** (doc 14 P3, next, PM direction 2026-12-02): butt, dado, rabbet, pocket screw,
+   dowel and cam lock between parts, with the cut list and stock following.
 4. Typed custom fields and templates; CSV in and out; QR labels for locations.
 
 Decisions:
 
-- **D37?** The record is three layers (kind, stock line, piece), the kind mapping onto a SolidCraft
-  material so mass and the bill of materials come free. *Proposed.*
-- Should the starter catalogue be metric-first with imperial sizes alongside (doc 04 §4.7), or
-  follow the project's system only?
-- Product images and prices from suppliers: typed or pasted by the maker only, or read from a
-  product link the maker gives (it fetches a page the maker named; nothing is looked up unasked)?
-- Reusing code: InvenTree is MIT as its schema states (to be confirmed before any reuse); the
-  others are read for ideas only.
+- **D37** (accepted 2026-12-02): the record is three layers (kind, stock line, piece), the kind
+  mapping onto a SolidCraft material so mass and the bill of materials come free.
+- **D38** (accepted 2026-12-02): the starter catalogue shows sizes in the project's own system first,
+  with the other system alongside (replacing doc 04 §4.7's metric-first).
+- **D39** (accepted 2026-12-02): product images and prices are read from a product link the maker
+  pastes (that page only; nothing is looked up unasked); a material so unique no supplier sells it
+  has every detail and photo added by the maker, and those records are kept, to be shared later.
+- Still open, and only if code is reused: InvenTree is MIT as its schema states (to be confirmed
+  before any reuse); the others are read for ideas only. Nothing has been reused.
 
 ## Sources (read 2026-11-29)
 

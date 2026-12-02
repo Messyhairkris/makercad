@@ -45,6 +45,8 @@ Goal: confirm the fork is viable on the floor machine before investing.
 
 **Exit:** the doc 08 §8.4 example reproduces exactly (11 boards, 9.3% true waste); a 60-part dresser meter updates in < 300 ms on the potato; manual and automatic layouts mix; golden cut-diagram PDFs pass.
 
+*Where P3 stands (2026-12-02; STATUS.md has the evidence)*: built in the window (`stock_cut.rs`, `cut_pdf.rs`), not as separate crates: binding parts to stock lines, `mk-nest` for boards and edge-to-edge strips for sheets, the kerf from the saw chosen, the meter, the cost and the budget, the shopping list, usable offcuts back to the workshop ("We've cut it"), and the golden cut-diagram PDF. **Exit so far**: the doc 08 §8.4 example reproduces (11 boards, 9.3%); the golden PDF passes. **Left**: joinery v1 (next, PM direction 2026-12-02), stock-aware features, grain and defects, the rack view, sketch-on-stock, manual layouts mixed with automatic, the 60-part meter timed, the fit solver strategies.
+
 ## P4 — Sketch upgrade ‖ Quick Build (medium-large; two tracks)
 
 - **Track A, Sketch:** vendor CADCraft/DraftCraft `geom`/`dxf`/`dwg`/`constraints`; port trim, extend, offset, fillet/chamfer, break, join, stretch, arrays; osnaps, polar tracking, dynamic input, grips; conic; line types with manufacturing meaning; trace image.

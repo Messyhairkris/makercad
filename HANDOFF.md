@@ -1,116 +1,122 @@
-# MakerCAD: handoff at the pause (2026-11-23)
+# MakerCAD: handoff (kept current; last brought up to date 2026-12-02)
 
-Written for Kris and for whoever (a person, or a new Claude session) picks this up next. It is
-short on purpose: the long record is `STATUS.md` (one row per claim) and `docs/design/` (what we
-decided and why). Read this first, then those.
+Written for Kris and for whoever (a person, Gordon and the Crew, or a new Claude session) picks this
+up next. It is short on purpose: the long record is `STATUS.md` (one row per claim, with the command
+that proves it) and `docs/design/` (what we decided and why). Read this first, then those.
 
 ## In one paragraph
 
 MakerCAD is a CAD program for makers: you say what you want to make and what you have, and it works
-out how to build it with that. A de-branded desktop window now exists, with an opening screen, a
-nine-question "Start something new" that makes a project file, a workshop of the tools and materials
-you own, tool days, a measuring system per project, command search, three looks, and a Design
-workspace that shows SolidCraft's examples with Sancho beside them at true size. Under the window sit
-eight tested library crates written mostly by the Crew (units, nesting, inventory, project file,
-journal, rules, Sancho, hardware probe). **You cannot yet model anything in it**: the toolbox has only
-view buttons. That is the biggest gap between what exists and what the program is for.
-
-## Since the pause (2026-11-28)
-
-Kris and the Crew (Gordon) wrote the UI direction: `docs/design/19_Style_Guide.md` (canonical) and
-its illustrated version in `makercad_v5/UI_direction` beside the repo. Its first pass is built (D36):
-the drawn-not-rendered colours and ladders (held by `tools/style_lint.py`), the Project rail of eight
-stages, the step strip with one next action derived from the project's facts (`journey.rs`), Guided
-and Direct, the view bar and the title block; the left toolbox is gone. **Work goes on toward the
-finished program with Kris checking in remotely.** Next is the modelling tools, built the guide's
-way: each tool is what a step of the strip runs (S10.5), so "Draw the outline" opens the real sketch
-tool. The section "Where the program stands against this guide" at the end of doc 19 is the order.
-Built so far (2026-11-29): "Draw the outline" (typed, or dragged on the bench and snapped to the
-mat, with a dashed preview), "Circle" (dragged from its middle), "Shape from points" (corners
-clicked one by one), each on the bench or on the part's top; "Make it solid" (a new part, added
-onto the part, or cut in as a pocket); "Change a size"; "Drill a hole" (click on the part's top,
-measured from its edges, sized for an M3 to M8 screw, right through or stopping short); "Round
-over" (the top edges, the corners, every edge, or edges clicked one by one). Each is one undo
-step, and every size given is a named size you can change later. Moving around the view is
-SolidCraft's and Fusion's (PM direction 2026-11-29: reuse SolidCraft's navigation and layout where
-the licence allows): a view cube, the Fusion mouse, zoom to the pointer, eased turns. Doc 19's
-item 2 has begun: "Start a project" opens the canvas at once and asks what it is for there.
+out how to build it with that. The desktop window has an opening screen, projects (`.maker` files),
+a workshop of the tools and materials you own, command search, three looks, and a **Design workspace
+where you can model**: draw an outline, a circle or a shape on the bench or on any side of a part,
+make it solid (a new part, added on, or cut in), change any size later, drill holes, round over and
+bevel edges, with a ribbon, a timeline you can roll back, a browser of parts, right-click menus, and
+Sancho at true size beside the design. **Stock & Cut works**: each part is bound to a board or sheet
+you have, the cuts are laid out with your saw's kerf, the meter and the cost show at once, what is
+short goes on a priced shopping list, "We've cut it" updates the workshop, and the cut list prints as
+a PDF. Under the window sit tested library crates written mostly by the Crew (units, nesting,
+inventory, project file, journal, rules, Sancho, hardware probe). The biggest gaps now: joinery, the
+Plan, Build, Space and Share environments, and the Findings on the real design.
 
 ## What to do first
 
 1. **Run it.** Download the newest `makercad-testNN-windows-x64.zip` from
-   <https://github.com/Messyhairkris/makercad/releases> (an optimised build, about 88 MB), or run the
-   debug build at `third_party\solidcraft\target\debug\makercad.exe` in the repo.
-2. **Open the pause-point test pass**: `docs/test-passes/Test pass - MakerCAD pause point - 2026-11-23.html`
-   (about 80 minutes, no rush, saves in the browser, Export gives text to paste back). It explains the
-   process, shows every screen, walks you through the program, says what is real and what is a
-   placeholder, and lists the decisions waiting for you. The older pass for the Quest, workshop and
-   Findings (`...Quest workshop Findings...html`, 50 points) is the detailed one for those areas.
-3. **FigCraft.** `docs/design/ui-v3/` has the fifteen real screens as PNGs with numbered questions;
-   `docs/design/ui-v2/` has six "in use" screens as editable SVGs with 21 questions. Save your
-   `.figcraft` file in `docs/design/ui-v3/notes/` or on the share. `python tools/figcraft_read.py FILE`
-   reads it (tested only on a file built from FigCraft's own schema, never a real one: tell us if it
-   fails).
+   <https://github.com/Messyhairkris/makercad/releases> (an optimised build), or run the debug build
+   at `third_party\solidcraft\target\debug\makercad.exe` in the repo.
+2. **Read the newest STATUS rows** (the table is newest-near-the-feature; search for the dates
+   2026-12-01 and 2026-12-02) and look at `docs/screens/2026-12-02-*.png`: one picture per feature.
+3. **Read doc 19's closing section**, "Where the program stands against this guide": the guide's
+   build list, with what is done marked in place.
+
+## The order of work now
+
+Doc 19's build list is done as far as it can go without Kris: its item 2 ("the Quest moved over the
+canvas") is left only with questions whose answers have nowhere to show yet (the date needs the Plan,
+inspiration a mood board, "what goes in the box" is packaging, P7), and item 5's Sancho portrait is
+Kris's to design. So the roadmap (doc 14) leads again:
+
+1. **Joinery v1** (P3; PM direction 2026-12-02): butt, dado, rabbet, pocket screw, dowel and cam
+   lock between parts, with the parts' sizes, the cut list and the stock following.
+2. The rest of P3: a sheet's offcuts, the 60-part dresser meter timed (< 300 ms on the reference PC),
+   manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
+   (D39).
+3. P4 (the sketch upgrade and Quick Build) and P5 (Plan and output), in the roadmap's order unless
+   Kris says otherwise. The Plan is where the Quest's "when do you need it" is then asked.
+
+Doc 20's step 4 (typed custom fields, CSV in and out, QR labels for where things are kept) can be
+done alongside by the Crew: see below.
 
 ## What exists, and where
 
 | Area | Where | State |
 |---|---|---|
-| The window (shell, looks, opening screen, command search, status bar) | `apps/mk-desktop` | Works. 102 unit tests |
-| The Design workspace | `apps/mk-desktop/src/design.rs` + pinned SolidCraft (`third_party/solidcraft`) | A **viewer** of SolidCraft's examples with Sancho; no modelling tools in the toolbox |
-| Projects (`.maker` files, crash-safe saving, recents) | `crates/mk-project`, `apps/mk-desktop/src/project_file.rs` | Works |
-| The Quest (nine questions) | `crates/mk-log` (the questions), `crates/mk-assist` (the interpreter), `quest_screen.rs` | Works; makes a project |
-| My workshop, global/local items, tool days, the finish offer (D30, D31) | `crates/mk-inventory` (SQLite `library.db`), `workshop_screen.rs` | Works |
-| A project's measuring system, typed lengths (D34) | `crates/mk-units/src/system.rs`, `quantity.rs` | Works in the Quest's size box; no variables panel yet |
-| Sancho (scale figure) | `crates/mk-sancho` | A still figure beside the design (BodyKun placeholder, D26). Clips, light rig and persona exist as tested modules, **not in the window** |
-| Rules and Findings | `crates/mk-assist` | The panel shows a **demo** dresser; the real design is not connected (`design_facts` exists, unwired) |
-| Intent card, toolbox from answers, observations, voice, journal prompts, session interview | `mk-project`, `mk-assist`, `mk-log` | Tested modules, no screen |
-| Stock & Cut, Plan, Build, Space, Share | doc 14 roadmap P3 to P8 | Not built; the tabs show a placeholder page |
-| FigCraft files as UI (D29) | `tools/figcraft_read.py` | A reader only, never tried on a real file; decision still "Proposed" |
+| The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 237 desktop tests |
+| Modelling: outline, circle, shape, make it solid, sizes, hole, round over, bevel, draw on a side | `design.rs` (engine calls), `tools.rs` (task panels) | Works; each is one undo step, every size a named size |
+| Timeline (roll back), browser, marking menus (face, edge, corner, space) | `shell.rs`, `design.rs` | Works |
+| Drawn dimensions, hatching, halos, ink-only icons | `drafting.rs`, `hatch.rs`, `icons.rs` | Works (doc 19 S3.10, S3.13, S3.14) |
+| Where it goes (the space a design must fit) | `space.rs` | Works |
+| Stock & Cut (P3): binding, layout, meter, cost, budget, how many, the saw, buying, cutting, the printed cut list | `stock_cut.rs`, `cut_pdf.rs`, `crates/mk-nest`, `money.rs` | Works; joinery not yet |
+| Projects (`.maker` files, crash-safe saving, recents) | `crates/mk-project`, `project_file.rs` | Works |
+| The Quest (nine questions) | `crates/mk-log`, `crates/mk-assist`, `quest_screen.rs` | Works; most questions are now also asked where they count (doc 19 item 2) |
+| My workshop: kinds, photos, prices, running low, global/local items, tool days (D30, D31) | `crates/mk-inventory` (SQLite `library.db`), `workshop_screen.rs`, `photos.rs` | Works |
+| A project's measuring system (D34) | `crates/mk-units` | Works everywhere lengths are shown or typed |
+| Sancho (scale figure) | `crates/mk-sancho` | A still figure beside the design (BodyKun placeholder, D26) |
+| Rules and Findings | `crates/mk-assist` | The panel still shows a **demo** dresser; the real design is not connected |
+| Plan, Build, Space, Share | doc 14 roadmap P5 to P8 | Not built; the tabs show a placeholder page |
 
-## Decisions in force (the last week)
+## Decisions in force (all in `docs/design/16_Modules_Compatibility_and_Growth.md`)
 
 D26 BodyKun placeholder, D27 Sancho is a scale figure first, D28 public repo and cloud build, D29
-FigCraft files as UI (proposed), **D30** tools and materials are global or local, **D31** tools can be
-there only some days, **D32** Sancho is never the channel for alerts (he reacts, like a game
-character), **D33** tools are anything that modifies or refines a material, and the list stays small
-and common, **D34** a project measures in one system and every typed length is turned into it,
-**D35** a scanner keeps personal data out of the public repo, **D36** doc 19 governs every screen and
-its numbers are enforced by `tools/style_lint.py`. All in
-`docs/design/16_Modules_Compatibility_and_Growth.md`.
+FigCraft files as UI (proposed), D30 tools and materials are global or local, D31 tools can be there
+only some days, D32 Sancho is never the channel for alerts, D33 tools are anything that modifies or
+refines a material (small and common), D34 a project measures in one system, D35 a scanner keeps
+personal data out of the public repo, D36 doc 19 governs every screen and `tools/style_lint.py`
+enforces it. **New 2026-12-02:** **D37** a material record is three layers (kind, stock line, piece);
+**D38** the starter catalogue shows the project's system first, the other alongside; **D39** supplier
+details come from a product link the maker pastes, and a unique material is the maker's own record,
+kept to be shared later.
 
 ## Waiting on Kris
 
-The test pass's last section has the full list with numbers. In short: **what to build next**
-(modelling tools, then the real Findings, then Stock & Cut, or a polish round from your FigCraft notes);
-whether the next build waits for your FigCraft work; whether to keep every test build (31 so far, about
-2.7 GB); whether a project knows it is finished; sourced material numbers or marked handbook values;
-narrowing "your 41 tools" to the 9 a project needs; the measuring precision (1/64 inch); whether the
-Findings panel keeps Sancho's name; whether measuring instruments count as tools and whether to add
-pliers, a wrench and a pencil. Also:
-
-- **GitHub still serves the old commits by their hash.** The Windows user name is gone from every
-  branch and test tag (history rewritten on 2026-11-23 with Kris's yes; a fresh clone of what GitHub
-  serves has none in 875 objects, nobody has forked or starred the repository). GitHub keeps commits
-  nothing points at reachable by hash until it cleans up. Kris decided not to chase that (his name is
-  already public through his portfolio), so there is no support request. Every test
-  build's release notes still name the old short hashes (cosmetic). A backup of the old history sits
-  in the session's scratch folder; it holds the name, so delete it once Kris is content.
+- **Look at the ink-only icons** (`docs/screens/2026-12-02-icons-ink.png` and `-night.png`): every
+  icon is drawn in ink now (S3.10); the strong wash for "the part the icon is about" is one guess for
+  all 80. Say which, if any, lost their point.
+- **Sancho's portrait in the strip** (doc 19 S8.1): Kris designs it.
+- Only if code is ever reused: confirm InvenTree's licence (doc 20). Nothing has been reused.
 - Deleting the old Crew build caches (`pa-work\cargo-target` and `pa-work\cargo-target-q`, in the home
-  folder beside the repos) needs Kris's yes (disk is tight).
-- The ATLAS harness's `crew/agent.py` has a parser bug (it ends a submitted file at the first inner
-  code fence); the fix waits because Kris's checkout has uncommitted changes there.
+  folder beside the repos) needs Kris's yes (disk is tight: about 3 GB free on 2026-12-02).
+- The ATLAS harness's `crew/agent.py` parser bug (it ends a submitted file at the first inner code
+  fence) waits because Kris's checkout has uncommitted changes there.
+- GitHub still serves old commits by hash (history rewritten 2026-11-23 with Kris's yes; he decided
+  not to chase it). A backup of the old history in a scratch folder holds the name: delete it once
+  Kris is content.
+
+## Work the Crew could take (bounded and checkable)
+
+Each is a pure module with no window and no engine, so a contract, a reference and hidden tests can
+judge it (see the `crew-tasking` notes in the ATLAS harness):
+
+- **CSV in and out for stock lines** (doc 20 step 4): read a supplier's or a maker's CSV of boards and
+  sheets into quick-add lines and prices, write the workshop back out; refuse a row it cannot read and
+  say which.
+- **QR labels for where things are kept** (doc 20 step 4): a place name to a printable label (QR code
+  and words) as SVG.
+- **Joinery rules** for Joinery v1: given two parts' sizes and a joint (dado, rabbet, pocket screw,
+  dowel, cam lock), the default depth, width, spacing and how each part's length changes, from
+  woodworking rules of thumb, as a table-driven function; the window then runs them as engine steps.
+- **A supplier product page to a stock line** (D39): given a page's HTML (already fetched), its
+  title, size, price and image link, or "not found". No fetching inside the module.
 
 ## Known gaps and risks (honest list)
 
-- No modelling tools; the Findings are a demo; a project does not remember that it is finished; a
-  plan does nothing with a tool's days.
+- No joinery; the Findings are a demo; a project does not remember that it is finished; a plan does
+  nothing with a tool's days.
+- "We've cut it" changes the workshop with no undo: it says what it will do and waits for a yes.
 - Material numbers in the rules (pine 10,000 MPa, plywood 6,000 MPa, 2 mm sag per metre) are handbook
   values marked "not yet sourced".
-- Performance: 51 to 57 FPS orbiting the sample plate and 1.1 to 1.7 s to the first frame, both in a
-  **debug** build on the reference PC. The optimised build (from the cloud) is not timed. Doc 12's
-  stricter dresser-and-room target is not tried. The GL backend crashed once in three starts during P0;
-  MakerCAD's order on Windows is DX12 then GL, because SolidCraft's Vulkan-first order crashed here.
+- Performance is timed only in a **debug** build on the reference PC (51 to 57 FPS orbiting the sample;
+  1.1 to 1.7 s to the first frame); the 60-part meter is not timed yet.
 - `add_leftovers` (the finish offer) adds materials and then tools in separate steps: a failure between
   them could add the materials twice on a retry. Rare; not fixed.
 - A metric length typed into an imperial project is nearly always rounded to 1/64 inch and says so.
@@ -119,57 +125,58 @@ pliers, a wrench and a pencil. Also:
 
 - **Layout.** `apps/mk-desktop` (the window), `crates/mk-*` (libraries), `third_party/solidcraft`
   (SolidCraft pinned at a commit, D25; no contact with its makers, D23), `tools/` (scripts),
-  `docs/design/` (the design, numbered 00 to 18), `docs/test-passes/`, `docs/screens/`.
+  `docs/design/` (the design, numbered 00 to 20), `docs/test-passes/`, `docs/screens/`.
 - **The rules** are in `AGENTS.md`: no claim without a command and a number; never crash; brand-free;
   every asset licensed and listed; everything is a command; Crew output never lands directly; gates
   before every commit; look at the UI you change; **the repository is public** (no user names in
   paths, no emails, no keys: write `C:\Users\<you>`). **In every new clone run
   `python tools/personal_scan.py --install`**: git then refuses a commit or push that carries personal
-  data (`tools/personal_scan.py`, D35; the cloud build and Claude Code check too).
-- **Build and test** (this PC has 8 GB and a hard disk, so one heavy job at a time):
-  - the app: `cargo test -j 1 -p mk-desktop --lib` (about 10 to 15 minutes cold; the shared target is
-    `third_party/solidcraft/target`);
+  data (D35; the cloud build and Claude Code check too).
+- **Build and test** (this PC has 8 GB and a hard disk, so one heavy job at a time, `-j 1`):
+  - the app: `cargo test -j 1 -p mk-desktop --lib` (minutes when warm; the shared target is
+    `third_party/solidcraft/target`), then `cargo clippy -p mk-desktop -j 1 --all-targets -- -D
+    warnings` and `python tools/style_lint.py` (it reads test code too: use the theme's ladders);
   - a small crate: set `CARGO_TARGET_DIR` to a **short** path such as `C:\Users\<you>\mk-st`
-    (rusqlite fails to build under a long path) and run `cargo test -p mk-units`;
+    (rusqlite fails to build under a long path);
   - **never** delete files from `target/debug/deps` by age: it caused an hours-long rebuild once;
-  - after `cargo clippy --fix`, run `cargo fmt`, never before.
+  - after `cargo clippy --fix`, run `cargo fmt`, never before;
+  - never edit a source file while a build of it is running.
 - **The gates** (the cloud runs all of them): `cargo fmt --check` (our crates), `tools/brand_free.ps1`,
   `python tools/layers.py`, the wasm check, `cargo clippy --workspace --all-targets --locked -- -D
   warnings`, and the tests. Cloud status needs no sign-in:
-  `https://api.github.com/repos/Messyhairkris/makercad/actions/runs`.
-- **Screenshots and tests passes.** `makercad --screenshot PATH` draws the window to a PNG (with
-  `--quest N`, `--workshop N`, `--finish`, `--findings dresser`, `--sample`, `--typed`, `--when`).
-  `pwsh tools/ui3_screens.ps1` takes all fifteen; `python tools/ui3_prepare.py` makes the repo and
-  embedded copies; `python tools/test_pass/make_pause_pass.py` rebuilds the pause-point pass (it uses
-  the `test-pass` skill's template).
-- **Commits.** The repo's identity is the GitHub noreply address, never the personal one. Commits are
-  approved while Kris is away; push after the gates pass locally.
+  `https://api.github.com/repos/Messyhairkris/makercad/actions/runs`. A newer push cancels an older
+  run's Windows build; its gates usually finish first.
+- **Golden files.** `apps/mk-desktop/tests/golden/` holds copies compared byte for byte (the frame's cut
+  list PDF); `MAKERCAD_GOLDEN=write` writes them again after you have looked at the change. PDFs are
+  binary to git (`.gitattributes`).
+- **Screenshots.** `makercad --screenshot PATH` draws the real window to a PNG. With `--blank
+  --journey 0|1|2 [--high MM] [--fit]` (a new project, drawn and made solid), `--tool NAME [--on SIDE]`
+  (a task panel open), `--frame [--copies N] [--saw NAME] [--cutting] [--inches]` (doc 08's frame in
+  Stock & Cut; set `MAKERCAD_LIBRARY` to a sample library from `python tools/make_sample_library.py
+  PATH`), `--marking edge|corner|face|space`, `--roll N`, `--sizes`, `--browser`, `--sample`, `--look
+  daydream|pastel|night-workshop`, and the older `--quest N`, `--workshop N`, `--finish`, `--findings`.
+- **Commits.** The repo's identity is the GitHub noreply address, never the personal one. Run
+  `python tools/personal_scan.py --staged` first. Commits are approved while Kris is away; push after
+  the gates pass locally; add a STATUS row and a screenshot for each feature.
 - **The Crew** lives in the ATLAS harness repo (`ATLAS-api-harness`, next to this one). Default to
   delegating bounded, checkable work: Claude writes the contract, reference and hidden tests, the
   Crew writes the module, then mutation testing and the gates decide. `crew/runners/mk_pipeline/` has
   the pipeline and a README of what bit us (a brief must stay under about 29 KB; Windows' 32 KB
   command-line limit). Never trust crew output that a test it cannot read has not passed.
 - **Windows and PowerShell.** `$args` is an automatic variable (do not use it as a parameter); a
-  PowerShell here-string cannot feed `git commit -F -`, use `-m @'...'@`; `Wait-Process -Timeout` is
-  how to wait on cargo (long foreground sleeps are blocked); egui text inputs must keep the raw typed
+  PowerShell here-string cannot feed `git commit -F -`, write the message to a file and use `-F
+  FILE`; `Wait-Process -Timeout` is how to wait on cargo; egui text inputs must keep the raw typed
   string (collapsing spaces each frame eats them).
+- **Seeing pictures.** The crew's provider sees images (Kimi-K3.1-Pro, cross-checked with
+  `syn:large:vision`). Ask for facts that can be checked ("list the tab names") rather than
+  "describe this". How to run the probe is recorded in the ATLAS harness,
+  `runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/VISION.md` (the script's path in an older copy
+  of this file was garbled, so it is not repeated here).
 
-- **Seeing pictures.** The PA cannot see images, and that used to mean design work on pictures
-  was guesswork. The crew's provider does see them:
-  `python toolsision_probe.py IMAGE "question" --model hf:moonshotai/Kimi-K3.1-Pro`, cross-checked
-  with `syn:large:vision`. Qwen silently ignores an image; the `claude-*` ids are not served by the
-  provider at all; `infinite:small:vision` needs `stream: true`. Ask for facts that can be checked
-  ("list the tab names", "what medium is this") rather than "describe this": a fluent wrong answer
-  and a right one look identical. Recorded in full in the ATLAS harness,
-  `runs/crew/pa/chats/ses_e2eeb572cffe1dXl1dwoPYkJy0/VISION.md`.
+## History
 
-## Next-build options (from the test pass; the order is Kris's)
-
-(A) **Modelling tools** in the toolbox (a button runs one of SolidCraft's engine commands: sketch,
-pull up, round over). Medium-large. Needed before anyone can build anything here.
-(B) **Findings on the real design**: parts carry a material from the project's list. Needs (A). Medium.
-(C) **Stock & Cut (P3)**: the nesting crate (`mk-nest`) in the window, cut lists, the waste meter.
-Needs (A) and (B). Large.
-(D) **A plan from steps** using tool days (P5), shown on the plan, never by Sancho. Needs (A) and (C).
-(E) **A polish round from Kris's FigCraft notes** on the screens that exist. Small to medium; needs the
-notes first.
+The pause of 2026-11-23 (a test pass, `docs/test-passes/Test pass - MakerCAD pause point -
+2026-11-23.html`, and FigCraft screens in `docs/design/ui-v3/`) ended on 2026-11-28 with Gordon's UI
+direction (doc 19, D36). From then the modelling tools were built the guide's way (each tool is what a
+step of the strip runs, S10.5), then doc 20's material records and Stock & Cut, then the rest of doc
+19's list, on 2026-11-29 to 2026-12-02. STATUS.md has a row for each, with its date and screenshot.

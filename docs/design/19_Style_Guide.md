@@ -560,7 +560,9 @@ Not built yet, in the order the journey needs them:
    the fit said at once), the budget, how many to make and the saw it is cut with (Stock & Cut,
    where the cost and the cuts show the answer at once; the saw's kerf lays the cuts out again).
    Still on the old screen: the other tools, materials, the date, inspiration and what goes in
-   the box.
+   the box. *These wait on where their answers show (S10.3), 2026-12-02*: the date on the Plan
+   (P5), inspiration on a mood board, what goes in the box with packaging (P7, doc 05); the
+   materials are asked per part ("What it's made of") and kept in My workshop (D37).
 3. Skipping a step recorded in the project log (S5.4, S10.11) and undo covering answers (S10.13).
    *Skipping is built (2026-12-01)*: "Skip this step" on the strip, a line in `log/steps.jsonl`,
    the rail's dash, and the cost said once. Undo already covers the modelling and material

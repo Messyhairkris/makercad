@@ -165,3 +165,4 @@ Spaces are **reference geometry** in every environment: they can be snapped to, 
 - Display preference per user: metric, or **imperial with fractions** (`mk-units-maker`: 1/16″, 1/32″ display rounding, "35 7/16″").
 - **Nominal versus actual** is a first-class concept: "2x4" means 1.5″ × 3.5″ actual; "3/4 ply" means about 18 mm (measured override recommended). Shown as `2x4 (1½″ × 3½″)`.
 - Fabric in gsm or oz/yd²; paperboard in pt/caliper and ECT; wire in AWG.
+- A project measures in one system (D34), and the starter material catalogue shows sizes in the project's own system first with the other alongside (D38, 2026-12-02): `3/4" plywood (19 mm)` in an inch project, "18 mm plywood (23/32")" in a metric one.
