@@ -949,6 +949,44 @@ impl Design {
             .unwrap_or_default()
     }
 
+    /// The design's bodies, for the browser: each one's name, whether it is shown, and what it is
+    /// made of when that was said.
+    pub fn bodies(&self) -> Vec<BodyRow> {
+        let Ok(state) = self.session.world_state() else {
+            return Vec::new();
+        };
+        state
+            .bodies
+            .iter()
+            .map(|b| BodyRow {
+                name: b.name.clone(),
+                shown: self.session.body_visible(&b.name),
+                material: self.session.doc.materials.get(&b.name).cloned(),
+            })
+            .collect()
+    }
+
+    /// The design's drawings (its sketches), by name, in the timeline's order.
+    pub fn drawings(&self) -> Vec<String> {
+        self.session
+            .doc
+            .features
+            .iter()
+            .filter(|f| matches!(f.kind, solidcraft_doc::FeatureKind::Sketch { .. }))
+            .map(|f| f.name.clone())
+            .collect()
+    }
+
+    /// Shows or hides the body called `name` (SolidCraft's `browser.visibility`), one undo
+    /// step like any other change.
+    pub fn show_body(&mut self, name: &str, shown: bool) -> Result<(), String> {
+        self.execute(
+            "browser.visibility",
+            &serde_json::json!({"items": [name], "visible": shown}),
+        )
+        .map(|_| ())
+    }
+
     /// The body under a point of the view (its name), by the engine's own exact pick: what a
     /// right-click's marking menu is about.
     pub fn body_at(&mut self, rect: Rect, at: egui::Pos2) -> Option<String> {
@@ -1708,6 +1746,14 @@ pub struct Top {
     pub base: f64,
 }
 
+/// A body as the browser lists it: its name, whether it is shown, what it is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyRow {
+    pub name: String,
+    pub shown: bool,
+    pub material: Option<String>,
+}
+
 /// One step of the design's timeline: its name, what it is in a maker's words, its icon, and
 /// whether it is left out (suppressed, or past the marker).
 #[derive(Clone, Debug, PartialEq)]
@@ -2449,6 +2495,23 @@ mod tests {
         let last = steps.last().expect("steps");
         assert_eq!(last.name, "Hole", "{steps:?}");
         assert!(steps.iter().all(|s| !s.off));
+    }
+
+    /// The browser's lists: the bodies (shown or not, and their material), the drawings; hiding a
+    /// body is one undo step and the design then has no shown part.
+    #[test]
+    fn the_browser_lists_bodies_and_drawings_and_hides_a_body() {
+        let mut d = board();
+        let bodies = d.bodies();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        assert!(bodies[0].shown && bodies[0].material.is_none());
+        assert_eq!(d.drawings(), ["Outline"]);
+        let name = bodies[0].name.clone();
+        d.show_body(&name, false).expect("hides");
+        assert!(!d.bodies()[0].shown);
+        assert!(!d.has_body(), "no part is shown");
+        d.undo().expect("undo");
+        assert!(d.bodies()[0].shown, "one Undo shows it again");
     }
 
     /// A board 300 x 200 x 18 mm, made the journey's way.

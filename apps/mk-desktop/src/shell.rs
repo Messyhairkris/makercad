@@ -485,6 +485,124 @@ pub fn ribbon(
     act
 }
 
+/// The browser's width.
+pub const BROWSER_W: f32 = 230.0;
+
+/// What the browser shows (S2.1): the project's tree, in a maker's words.
+pub struct BrowserModel<'a> {
+    /// What it is called, and what it is for.
+    pub name: &'a str,
+    pub about: Option<&'a str>,
+    /// Where it goes, in words, when a space was said.
+    pub space: Option<String>,
+    /// Its parts.
+    pub bodies: &'a [crate::design::BodyRow],
+    /// Its drawings, by name.
+    pub drawings: &'a [String],
+    /// Its named sizes: name, value as shown, note.
+    pub sizes: &'a [(String, String, String)],
+}
+
+/// The browser on the left (S2.1): what it is for, where it goes, its parts (each shown or hidden
+/// with a click, and what it is made of), its drawings and its named sizes (a click changes
+/// them). It holds facts only; the work happens in the panels it opens.
+pub fn browser(ui: &mut Ui, kit: &mut Kit<'_>, m: &BrowserModel<'_>) -> Option<Act> {
+    let mut act = None;
+    let p = kit.p;
+    let text = |s: &str| RichText::new(s).size(13.0).color(p.ink);
+    let quiet = |s: &str| RichText::new(s).size(11.0).color(p.muted);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(quiet("BROWSER"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("Hide")
+                        .on_hover_text("Hide the browser")
+                        .clicked()
+                    {
+                        act = Some(Act::Browser);
+                    }
+                });
+            });
+            let header = |title: &str| {
+                egui::CollapsingHeader::new(RichText::new(title).size(13.0).strong().color(p.ink))
+                    .default_open(true)
+            };
+            header("What it is for").show(ui, |ui| {
+                ui.label(text(m.name));
+                if let Some(about) = m.about {
+                    ui.label(quiet(about));
+                }
+            });
+            header("Where it goes").show(ui, |ui| {
+                let said = m.space.as_deref().unwrap_or("No fixed space said.");
+                if ui
+                    .add(egui::Label::new(text(said)).sense(Sense::click()))
+                    .clicked()
+                {
+                    act = Some(Act::OpenTool(Tool::Space));
+                }
+            });
+            header("Parts").show(ui, |ui| {
+                if m.bodies.is_empty() {
+                    ui.label(quiet("None yet: draw the outline and make it solid."));
+                }
+                for (i, b) in m.bodies.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let word = if b.shown { "Hide" } else { "Show" };
+                        if ui.small_button(word).clicked() {
+                            act = Some(Act::ShowBody(i, !b.shown));
+                        }
+                        let name = if b.shown {
+                            text(&b.name)
+                        } else {
+                            quiet(&b.name)
+                        };
+                        ui.label(name);
+                        if let Some(material) = &b.material {
+                            ui.label(quiet(material));
+                        }
+                    });
+                }
+            });
+            header("Drawings").show(ui, |ui| {
+                if m.drawings.is_empty() {
+                    ui.label(quiet("None yet."));
+                }
+                for name in m.drawings {
+                    ui.label(text(name));
+                }
+            });
+            header("Sizes").show(ui, |ui| {
+                if m.sizes.is_empty() {
+                    ui.label(quiet("None yet."));
+                }
+                for (name, value, note) in m.sizes {
+                    let row = ui.horizontal(|ui| {
+                        ui.label(text(name));
+                        ui.label(quiet(value));
+                    });
+                    let hint = if note.is_empty() {
+                        name.as_str()
+                    } else {
+                        note.as_str()
+                    };
+                    if row
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_text(format!("{hint}: click to change it"))
+                        .clicked()
+                    {
+                        act = Some(Act::OpenTool(Tool::Sizes));
+                    }
+                }
+            });
+        });
+    act
+}
 /// What the marking menu offers on a part (S6.3): what is done to a part, then the view.
 pub const ON_PART: [Act; 7] = [
     Act::OpenTool(Tool::Hole),
@@ -702,7 +820,19 @@ pub fn env_tabs(ui: &mut Ui, kit: &mut Kit<'_>, active: Env) -> Option<Act> {
 
 /// The view bar's commands (doc 19 section 3, Fusion's navigation bar and view cube): they work
 /// on the view, so they live on the canvas, not in a column beside it.
-const VIEW_TOOLS: [(&str, &str, &str, Act); 6] = [
+const VIEW_TOOLS: [(&str, &str, &str, Act); 8] = [
+    (
+        "view.measure",
+        "Sizes",
+        "Show or hide how big it is: its width, depth and height, drawn as dimensions",
+        Act::ShowSizes,
+    ),
+    (
+        "app.parts",
+        "Browser",
+        "Show or hide the browser: the parts, the drawings and the sizes",
+        Act::Browser,
+    ),
     (
         "view.fit",
         "Fit",

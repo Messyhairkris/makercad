@@ -118,6 +118,10 @@ pub struct Launch {
     pub high: Option<f64>,
     /// With `frame`: make this many of it (`--copies N`).
     pub copies: Option<u32>,
+    /// Start with the browser shown (`--browser`).
+    pub browser: bool,
+    /// Start with the overall sizes drawn (`--sizes`).
+    pub sizes: bool,
 }
 
 /// What `--spin` measured: the time of each frame (egui's input time), once the view has settled.
@@ -227,6 +231,12 @@ pub struct MakerApp {
     telling: Option<journey::Stage>,
     /// Whether the open marking menu is about a part (else empty space).
     marking_on_part: bool,
+    /// Whether the browser is shown (S2.1).
+    browser: bool,
+    /// Whether the design's overall sizes are drawn on the canvas (S3.14).
+    show_sizes: bool,
+    /// The browser's sizes (name, value, note), and the design edit they were read at.
+    browser_sizes: (u64, Vec<(String, String, String)>),
     /// Command search (Ctrl+K).
     search: shell::Search,
     /// SolidCraft's examples (name, one line).
@@ -300,6 +310,9 @@ impl MakerApp {
             steps_pending: (0, Vec::new()),
             telling: None,
             marking_on_part: false,
+            browser: launch.browser,
+            show_sizes: launch.sizes,
+            browser_sizes: (0, Vec::new()),
             search: shell::Search::default(),
             examples,
             commands,
@@ -782,7 +795,28 @@ impl MakerApp {
                 let text = self.save_project();
                 self.notice = Some((text, now + 6.0));
             }
+            // The browser, and the findings panel, count against the panel budget with the rail:
+            // two at most (S2.3), so opening one closes the other while the rail is shown.
+            Act::ShowSizes => self.show_sizes = !self.show_sizes,
+            Act::Browser => {
+                self.browser = !self.browser;
+                if self.browser && self.guided {
+                    self.findings = None;
+                }
+            }
+            Act::ShowBody(i, shown) => {
+                if let Some(d) = self.design.as_mut() {
+                    if let Some(name) = d.bodies().get(i).map(|b| b.name.clone()) {
+                        if let Err(e) = d.show_body(&name, shown) {
+                            self.notice = Some((e, now + 5.0));
+                        }
+                    }
+                }
+            }
             Act::Findings => {
+                if self.guided {
+                    self.browser = false;
+                }
                 if self.design.is_some() {
                     self.env = Env::Design;
                     self.screen = Screen::Design;
@@ -1433,6 +1467,7 @@ impl MakerApp {
         let system = self.units_now().system();
         let date = shell::today();
         let mut acts: Vec<Act> = Vec::new();
+        let browsing = self.browser_rows(system);
         {
             let design = self.design.as_ref();
             let model = shell::BarModel {
@@ -1532,6 +1567,34 @@ impl MakerApp {
                         )
                         .show(ui, |ui| findings.show(ui, &p));
                 }
+                // The browser (S2.1): the project's tree, on the left beside the rail.
+                if let (Some((bodies, drawings)), Some(d)) = (&browsing, design) {
+                    let model = shell::BrowserModel {
+                        name: &d.name,
+                        about: d.about.as_deref(),
+                        space: d.space.map(|s| {
+                            format!(
+                                "{} wide, {} deep, {} high",
+                                mk_units::system::show(s.width, system),
+                                mk_units::system::show(s.depth, system),
+                                mk_units::system::show(s.height, system)
+                            )
+                        }),
+                        bodies,
+                        drawings,
+                        sizes: &self.browser_sizes.1,
+                    };
+                    egui::Panel::left("browser")
+                        .exact_size(shell::BROWSER_W)
+                        .resizable(false)
+                        .frame(
+                            Frame::new()
+                                .fill(p.bg2)
+                                .stroke(Stroke::new(1.0, p.line))
+                                .inner_margin(Margin::symmetric(10, 0)),
+                        )
+                        .show(ui, |ui| acts.extend(shell::browser(ui, &mut kit, &model)));
+                }
                 // The timeline (S2.1): the design's steps in order, along the canvas's foot.
                 let steps = self
                     .design
@@ -1607,6 +1670,20 @@ impl MakerApp {
                                 acts.push(a);
                             }
                         });
+                        // How big it is, drawn as dimensions (S3.14), while asked for and no panel
+                        // draws its own.
+                        if self.show_sizes && self.task.is_none() && design.has_body() {
+                            if let Some(extent) = design.extent() {
+                                let to_screen = |q| design.on_screen(view.rect, q);
+                                tools::paint_box_sizes(
+                                    &ui.painter_at(view.rect),
+                                    extent,
+                                    &p,
+                                    system,
+                                    &to_screen,
+                                );
+                            }
+                        }
                         // The space it goes in, faint, whenever its own panel is not open.
                         let asking = self
                             .task
@@ -1806,6 +1883,29 @@ impl MakerApp {
                 }
             }
         }
+    }
+
+    /// The browser's lists while it is shown: the parts and the drawings, read each frame (cheap),
+    /// and the named sizes, read again only when the design changed (`parameters.list`).
+    fn browser_rows(
+        &mut self,
+        system: mk_units::system::System,
+    ) -> Option<(Vec<design::BodyRow>, Vec<String>)> {
+        if !self.browser || self.env != Env::Design {
+            return None;
+        }
+        let d = self.design.as_mut()?;
+        // Read again when the design changes, or the units do.
+        let stamp = d.edits() * 2 + u64::from(system == mk_units::system::System::Imperial);
+        if self.browser_sizes.0 != stamp {
+            let sizes = d
+                .sizes()
+                .into_iter()
+                .map(|s| (s.name, mk_units::system::show(s.mm, system), s.note))
+                .collect();
+            self.browser_sizes = (stamp, sizes);
+        }
+        Some((d.bodies(), d.drawings()))
     }
 
     /// Puts what it is called and what it is for where they show and where they are kept: the

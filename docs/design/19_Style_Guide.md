@@ -565,13 +565,14 @@ Not built yet, in the order the journey needs them:
    (2026-12-02)*: R, C, L, D, E, H, F, F6 and S. *So are the Design tab's ribbon* (Sketch,
    Create, Modify and Choose, each tool its command's icon) *and the timeline* (the features in
    order along the canvas's foot; a click changes their sizes) *and the marking menu* (a
-   right-click: a part's set or empty space's, eight at most). Left: the browser tree, an
-   edge's and a point's marking menus, rolling the timeline back.
+   right-click: a part's set or empty space's, eight at most) *and the browser* (what it is
+   for, where it goes, parts shown or hidden, drawings, sizes). Left: an edge's and a point's
+   marking menus, rolling the timeline back.
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
    (S8.1); graph paper on the floor stage (SolidCraft draws that grid today). *Drawn dimensions
    are built for the tools' previews (2026-12-02)*: extension lines, arrowheads and a mono number
-   on the line (`drafting.rs`), and leaders for a hole's and a round-over's size; dimensions on a
-   finished part are not. *Hatching is built for the flat drawings (2026-12-02)*: the material
+   on the line (`drafting.rs`), and leaders for a hole's and a round-over's size; and the
+   finished part's overall sizes, from the view bar's Sizes button. *Hatching is built for the flat drawings (2026-12-02)*: the material
    swatches, a stock line's picture and every part in Stock & Cut's cut drawings carry their
    kind's hatch (`hatch.rs`: grain along a board, ply cross-hatched, MDF and cardboard dotted,
    metal at 45 degrees); the model in the 3D view still shows the kind's colour only.

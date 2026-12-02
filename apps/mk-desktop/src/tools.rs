@@ -1234,8 +1234,22 @@ pub fn paint_space(
     if !open {
         return;
     }
-    // Its width along the front, its depth along the right, its height up the front right
-    // corner, each stood off the box with its extension lines along the box's own sides.
+    let (hw, hd) = (space.width / 2.0, space.depth / 2.0);
+    let lo = [centre.0 - hw, centre.1 - hd, floor];
+    let hi = [centre.0 + hw, centre.1 + hd, floor + space.height];
+    paint_box_sizes(painter, (lo, hi), p, system, to_screen);
+}
+
+/// A box's three sizes drawn as dimensions (S3.14): its width along the front, its depth along
+/// the right, its height up the front right corner, each stood off the box with its extension
+/// lines along the box's own sides. For the space it goes in, and the part's overall sizes.
+pub fn paint_box_sizes(
+    painter: &egui::Painter,
+    (lo, hi): ([f64; 3], [f64; 3]),
+    p: &Palette,
+    system: System,
+    to_screen: &dyn Fn((f64, f64, f64)) -> Option<egui::Pos2>,
+) {
     let way = |q: (f64, f64, f64), d: (f64, f64, f64)| -> Option<egui::Vec2> {
         let a = to_screen(q)?;
         let b = to_screen((q.0 + d.0, q.1 + d.1, q.2 + d.2))?;
@@ -1246,14 +1260,12 @@ pub fn paint_space(
             None
         }
     };
-    let (hw, hd) = (space.width / 2.0, space.depth / 2.0);
-    let (x0, x1, y0, y1) = (centre.0 - hw, centre.0 + hw, centre.1 - hd, centre.1 + hd);
-    let (z0, z1) = (floor, floor + space.height);
+    let ([x0, y0, z0], [x1, y1, z1]) = (lo, hi);
     let mut placed = Vec::new();
     let sides = [
-        ((x0, y0, z0), (x1, y0, z0), (0.0, -10.0, 0.0), space.width),
-        ((x1, y0, z0), (x1, y1, z0), (10.0, 0.0, 0.0), space.depth),
-        ((x1, y0, z0), (x1, y0, z1), (10.0, 0.0, 0.0), space.height),
+        ((x0, y0, z0), (x1, y0, z0), (0.0, -10.0, 0.0), x1 - x0),
+        ((x1, y0, z0), (x1, y1, z0), (10.0, 0.0, 0.0), y1 - y0),
+        ((x1, y0, z0), (x1, y0, z1), (10.0, 0.0, 0.0), z1 - z0),
     ];
     for (a, b, out, mm) in sides {
         let (Some(sa), Some(sb)) = (to_screen(a), to_screen(b)) else {

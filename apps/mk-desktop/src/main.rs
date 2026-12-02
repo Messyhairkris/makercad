@@ -68,6 +68,8 @@ struct Args {
     on: Option<mk_desktop::design::Side>,
     high: Option<f64>,
     copies: Option<u32>,
+    browser: bool,
+    sizes: bool,
     search: Option<String>,
     msaa: Option<u32>,
     windowed: bool,
@@ -104,6 +106,8 @@ fn parse_args() -> Result<Args, String> {
         on: None,
         high: None,
         copies: None,
+        browser: false,
+        sizes: false,
         search: None,
         msaa: None,
         windowed: false,
@@ -210,6 +214,8 @@ fn parse_args() -> Result<Args, String> {
                 let v = value()?;
                 a.copies = Some(mk_desktop::stock_cut::copies_from(&v)?);
             }
+            "--browser" => a.browser = true,
+            "--sizes" => a.sizes = true,
             "--search" => a.search = Some(value()?),
             "--msaa" => {
                 let v = value()?;
@@ -330,6 +336,8 @@ fn main() {
         on: args.on,
         high: args.high,
         copies: args.copies,
+        browser: args.browser,
+        sizes: args.sizes,
     };
     let result = eframe::run_native(
         "MakerCAD",

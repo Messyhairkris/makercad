@@ -113,6 +113,12 @@ pub enum Act {
     Save,
     /// Show or hide the Findings panel.
     Findings,
+    /// Show or hide the browser (S2.1): the design's parts, drawings and sizes.
+    Browser,
+    /// Show (true) or hide the browser's body number n.
+    ShowBody(usize, bool),
+    /// Show or hide the design's overall sizes, drawn as dimensions (S3.14).
+    ShowSizes,
     /// "My workshop": the walkthrough that keeps the global tools and materials up to date.
     Workshop,
     /// Finish the open project: offer its leftover local materials to the workshop.
@@ -298,6 +304,24 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "findings problems faults warnings issues noticed mistakes check review panel",
             "View",
             Act::Findings,
+        )),
+        on_design(cmd(
+            "app.parts",
+            "Browser",
+            "Browser",
+            "browser tree parts bodies body sketches drawings list hide show visibility what is in it \
+             outline",
+            "View",
+            Act::Browser,
+        )),
+        on_design(cmd(
+            "view.measure",
+            "Show its sizes",
+            "Dimensions",
+            "overall size sizes how big dimensions measure length width depth height tall wide \
+             long show hide",
+            "View",
+            Act::ShowSizes,
         )),
         cmd(
             "app.intent",
