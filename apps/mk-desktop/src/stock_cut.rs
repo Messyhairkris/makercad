@@ -1192,6 +1192,9 @@ pub struct StockCut {
     pub done: Option<Cutting>,
     /// "We've cut it" asked, waiting for the yes.
     pub confirming: bool,
+    /// The hardware the design's joints take, each kind and size with how many for one of the
+    /// design ([`crate::design::Design::hardware`]).
+    pub hardware: Vec<(String, usize)>,
 }
 
 impl StockCut {
@@ -1221,6 +1224,7 @@ impl StockCut {
             copies: 1,
             copies_text: None,
             saws: Vec::new(),
+            hardware: Vec::new(),
             saw: None,
             done: None,
             confirming: false,
@@ -2265,9 +2269,13 @@ fn draw_piece(
 fn shopping(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<CutAction> {
     let mut action = None;
     heading(ui, p, "To buy");
+    let hardware = hardware_lines(&cut.hardware, cut.copies);
     if cut.plan.buy.is_empty() {
-        muted(ui, p, "Nothing: every part comes from what you have.");
-        return None;
+        if hardware.is_empty() {
+            muted(ui, p, "Nothing: every part comes from what you have.");
+            return None;
+        }
+        muted(ui, p, "No stock: every part comes from what you have.");
     }
     for (i, b) in cut.plan.buy.iter().enumerate() {
         let ordered = cut.ordered.contains(&b.what);
@@ -2318,13 +2326,44 @@ fn shopping(ui: &mut Ui, cut: &StockCut, p: &Palette) -> Option<CutAction> {
             }
         });
     }
-    muted(
-        ui,
-        p,
-        "Prices are from what you paid for the same stock, scaled to the size bought; nothing is \
-         looked up. Add a price in My workshop to see one here.",
-    );
+    if !hardware.is_empty() {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("For the joints")
+                .size(13.0)
+                .strong()
+                .color(p.ink),
+        );
+        for line in &hardware {
+            ui.label(RichText::new(line).size(13.0).color(p.ink));
+        }
+    }
+    if !cut.plan.buy.is_empty() {
+        muted(
+            ui,
+            p,
+            "Prices are from what you paid for the same stock, scaled to the size bought; nothing \
+             is looked up. Add a price in My workshop to see one here.",
+        );
+    }
     action
+}
+
+/// The design's hardware as lines of the shopping list (doc 21 §21.4), for `copies` of it: "6
+/// dowels, 8 × 30 mm", "1 cam lock, 15 mm".
+pub fn hardware_lines(hardware: &[(String, usize)], copies: u32) -> Vec<String> {
+    hardware
+        .iter()
+        .map(|(key, n)| {
+            let n = n * copies as usize;
+            let (thing, size) = key
+                .split_once(" (")
+                .map_or((key.as_str(), ""), |(t, s)| (t, s.trim_end_matches(')')));
+            let thing = thing.to_lowercase();
+            let things = if n == 1 { thing } else { format!("{thing}s") };
+            format!("{n} {things}, {size}")
+        })
+        .collect()
 }
 
 /// A small word in a chip: a state, not an action.
@@ -2369,6 +2408,27 @@ pub fn frame_script() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The joints' hardware goes on the shopping list for as many of the design as are made, each
+    /// kind and size once, one of them said as one.
+    #[test]
+    fn the_joints_hardware_is_on_the_shopping_list() {
+        let hardware = [
+            ("Dowel (8 \u{d7} 30 mm)".to_string(), 3),
+            ("Wood screw (#8 \u{d7} 1 3/4\")".to_string(), 2),
+            ("Cam lock (15 mm)".to_string(), 1),
+        ];
+        assert_eq!(
+            hardware_lines(&hardware, 2),
+            [
+                "6 dowels, 8 \u{d7} 30 mm",
+                "4 wood screws, #8 \u{d7} 1 3/4\"",
+                "2 cam locks, 15 mm"
+            ]
+        );
+        assert_eq!(hardware_lines(&hardware[2..], 1), ["1 cam lock, 15 mm"]);
+        assert!(hardware_lines(&[], 3).is_empty());
+    }
 
     fn metric() -> Rules {
         Rules::for_system(System::Metric)

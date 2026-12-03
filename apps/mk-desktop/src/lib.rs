@@ -110,6 +110,9 @@ pub struct Launch {
     /// With `blank`: a side and a shelf against it, to let one into the other (`--shelf`, for
     /// screenshots of joinery, doc 21).
     pub shelf: bool,
+    /// With `shelf`: that joint made between them ("dowels", "screws", "pockets", "cams"; `--joint`,
+    /// for screenshots of what a joint takes).
+    pub joint: Option<String>,
     /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
     /// 2: the outline made solid) (`--journey N`).
     pub journey: usize,
@@ -462,6 +465,21 @@ impl MakerApp {
                     let up = design::Plane::level(200.0);
                     steps.push(design.draw_outline_at((209.0, 0.0), 400.0, 300.0, &up));
                     steps.push(design.make_solid_as(18.0, design::Pull::NewPart));
+                    let boxes = design.part_boxes();
+                    if let (Some(joint), [side, shelf, ..]) =
+                        (app.launch.joint.as_deref(), boxes.as_slice())
+                    {
+                        let (inner, outer) = (shelf.name.as_str(), side.name.as_str());
+                        steps.push(match joint {
+                            "dowels" => design.dowels(inner, outer, 8.0, 30.0),
+                            "screws" => design.screws(inner, outer, &design::WOOD_SCREWS[1], 45.0),
+                            "pockets" => design.pocket_screws(inner, outer, 32.0),
+                            "cams" => design.cam_locks(inner, outer, design::CAM_FROM_END),
+                            other => {
+                                Err(format!("--joint {other}: dowels, screws, pockets or cams"))
+                            }
+                        });
+                    }
                 } else if app.launch.journey >= 1 {
                     steps.push(design.draw_outline((0.0, 0.0), w, d));
                 }
@@ -480,6 +498,10 @@ impl MakerApp {
                 if let Some(task) = app.task.as_mut() {
                     task.draw_on(app.launch.on);
                 }
+            }
+            // A blank design opens on the tab asked for too (`--joint dowels --tab stock`).
+            if let Some(tab) = app.launch.tab.filter(|_| app.design.is_some()) {
+                app.env = tab;
             }
         }
         if let Some(keep) = app.launch.roll {
@@ -620,6 +642,7 @@ impl MakerApp {
         cut.design = id;
         cut.ordered = ordered;
         cut.saws = saws;
+        cut.hardware = design.hardware();
         if saw.is_some() {
             cut.cut_with(saw);
         }

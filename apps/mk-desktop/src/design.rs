@@ -1076,8 +1076,17 @@ impl Design {
             a
         };
         let mut steps = vec![size_param(&name, diameter_mm, "How thick the dowels are")];
-        for at in joint_places(&c) {
-            for (part, deep, sign) in [(outer, into_outer, 1.0), (inner, into_inner, -1.0)] {
+        // Each dowel's hole into `outer` carries the dowel (the shopping list counts them).
+        let places = joint_places(&c);
+        let show = |mm: f64| mk_units::system::show(mm, self.mat);
+        let size = by(&show(diameter_mm), &show(length_mm));
+        let dowels = self.free_names(&format!("{DOWEL} ({size})"), places.len());
+        let holes = self.free_names("Dowel hole", places.len());
+        for (i, at) in places.iter().enumerate() {
+            for (part, deep, sign, called) in [
+                (outer, into_outer, 1.0, &dowels[i]),
+                (inner, into_inner, -1.0, &holes[i]),
+            ] {
                 steps.push((
                     "solid.cylinder",
                     serde_json::json!({
@@ -1086,7 +1095,8 @@ impl Design {
                         "base": at,
                         "axis": way(sign),
                         "operation": "cut",
-                        "targets": [part]
+                        "targets": [part],
+                        "name": called
                     }),
                 ));
             }
@@ -1125,7 +1135,12 @@ impl Design {
         let mut into = [0.0; 3];
         into[c.axis] = -c.toward;
         let mut steps = vec![size_param(&name, length_mm, "How long the screws are")];
-        for at in joint_places(&c) {
+        // Each screw's clearance hole carries the screw (the shopping list counts them).
+        let places = joint_places(&c);
+        let size = by(screw.name, &mk_units::system::show(length_mm, self.mat));
+        let screws = self.free_names(&format!("{WOOD_SCREW} ({size})"), places.len());
+        let pilots = self.free_names("Pilot hole", places.len());
+        for (i, at) in places.into_iter().enumerate() {
             let mut far = at;
             far[c.axis] += c.toward * c.thick;
             steps.push((
@@ -1137,7 +1152,8 @@ impl Design {
                     "type": "countersink",
                     "cs_diameter": screw.head,
                     "cs_angle": screw.angle,
-                    "targets": [outer]
+                    "targets": [outer],
+                    "name": screws[i]
                 }),
             ));
             steps.push((
@@ -1147,7 +1163,8 @@ impl Design {
                     "direction": into,
                     "diameter": screw.pilot,
                     "depth": format!("{name} - {} mm", c.thick),
-                    "targets": [inner]
+                    "targets": [inner],
+                    "name": pilots[i]
                 }),
             ));
         }
@@ -1185,7 +1202,7 @@ impl Design {
         let along = |from: &[f64; 3], by: f64| -> [f64; 3] {
             std::array::from_fn(|k| from[k] + p.way[k] * by)
         };
-        let cut = |base: [f64; 3], diameter: f64, height: f64| {
+        let cut = |base: [f64; 3], diameter: f64, height: f64, called: &str| {
             (
                 "solid.cylinder",
                 serde_json::json!({
@@ -1194,17 +1211,28 @@ impl Design {
                     "base": base,
                     "axis": p.way,
                     "operation": "cut",
-                    "targets": [inner]
+                    "targets": [inner],
+                    "name": called
                 }),
             )
         };
+        // Each pocket carries its screw (the shopping list counts them).
+        let size = mk_units::system::show(length_mm, self.mat);
+        let screws = self.free_names(&format!("{POCKET_SCREW} ({size})"), p.mouths.len());
+        let pilots = self.free_names("Pocket pilot", p.mouths.len());
         let mut steps = Vec::new();
-        for mouth in &p.mouths {
-            steps.push(cut(along(mouth, -back), POCKET_BORE, back + p.bore));
+        for (i, mouth) in p.mouths.iter().enumerate() {
+            steps.push(cut(
+                along(mouth, -back),
+                POCKET_BORE,
+                back + p.bore,
+                &screws[i],
+            ));
             steps.push(cut(
                 along(mouth, p.bore),
                 POCKET_PILOT,
                 p.reach - p.bore + 1.0,
+                &pilots[i],
             ));
         }
         self.run_group(POCKETS_LABEL, &steps)
@@ -1230,23 +1258,32 @@ impl Design {
             no.say(|mm| mk_units::system::show(mm, mk_units::system::System::Metric))
         })?;
         let away: [f64; 3] = std::array::from_fn(|i| -k.toward[i]);
-        let hole = |at: &[f64; 3], way: [f64; 3], diameter: f64, depth: f64, part: &str| {
+        let hole = |at: &[f64; 3], way: [f64; 3], size: (f64, f64), part: &str, called: &str| {
             (
                 "solid.hole",
                 serde_json::json!({
                     "position": at,
                     "direction": way,
-                    "diameter": diameter,
-                    "depth": depth,
-                    "targets": [part]
+                    "diameter": size.0,
+                    "depth": size.1,
+                    "targets": [part],
+                    "name": called
                 }),
             )
         };
+        // Each housing carries its cam and bolt (the shopping list counts them). The fitting is
+        // metric in any project.
+        let n = k.places.len();
+        let cams = self.free_names(&format!("{CAM_LOCK} ({CAM_HOUSING} mm)"), n);
+        let ways = self.free_names("Cam bolt way", n);
+        let bolts = self.free_names("Cam bolt hole", n);
         let mut steps = Vec::new();
-        for (at, housing) in k.places.iter().zip(&k.housings) {
-            steps.push(hole(housing, k.up, CAM_HOUSING, k.housing_depth, inner));
-            steps.push(hole(at, away, CAM_BOLT_WAY, from_end_mm, inner));
-            steps.push(hole(at, k.toward, CAM_BOLT_HOLE, k.bolt_depth, outer));
+        for (i, (at, housing)) in k.places.iter().zip(&k.housings).enumerate() {
+            let housed = (CAM_HOUSING, k.housing_depth);
+            steps.push(hole(housing, k.up, housed, inner, &cams[i]));
+            steps.push(hole(at, away, (CAM_BOLT_WAY, from_end_mm), inner, &ways[i]));
+            let bolt = (CAM_BOLT_HOLE, k.bolt_depth);
+            steps.push(hole(at, k.toward, bolt, outer, &bolts[i]));
         }
         self.run_group(CAMS_LABEL, &steps)
     }
@@ -1438,6 +1475,46 @@ impl Design {
             .chain((2..).map(|n| format!("{base} {n}")))
             .find(|n| !taken.contains(&n.as_str()))
             .unwrap_or_else(|| base.to_string())
+    }
+
+    /// `n` feature names not taken yet and not each other's, for steps made together before any
+    /// of them exists: `base`, then "`base` 2", "`base` 3".
+    fn free_names(&self, base: &str, n: usize) -> Vec<String> {
+        let taken: Vec<&str> = self
+            .session
+            .doc
+            .features
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        std::iter::once(base.to_string())
+            .chain((2..).map(|i| format!("{base} {i}")))
+            .filter(|name| !taken.contains(&name.as_str()))
+            .take(n)
+            .collect()
+    }
+
+    /// The hardware the design's joints take (doc 21 §21.4), each kind and size once with how
+    /// many, in the order first used: read from the names of its built steps that are switched
+    /// on ([`HARDWARE`]), so a joint undone, rolled back or switched off takes its pieces with it.
+    pub fn hardware(&self) -> Vec<(String, usize)> {
+        let doc = &self.session.doc;
+        let built = doc.marker.unwrap_or(doc.features.len());
+        let mut found: Vec<(String, usize)> = Vec::new();
+        for f in doc.features.iter().take(built).filter(|f| !f.suppressed) {
+            let Some(end) = f.name.find(')') else {
+                continue;
+            };
+            let key = &f.name[..=end];
+            if !HARDWARE.iter().any(|h| key.starts_with(&format!("{h} ("))) {
+                continue;
+            }
+            match found.iter_mut().find(|(k, _)| k == key) {
+                Some((_, n)) => *n += 1,
+                None => found.push((key.to_string(), 1)),
+            }
+        }
+        found
     }
 
     /// The design's named sizes: its user parameters that are lengths, with their value in mm
@@ -2389,6 +2466,24 @@ const TOUCH: f64 = 0.01;
 
 /// What dowels are called, as an undo step and a panel heading.
 pub const DOWELS_LABEL: &str = "Dowels";
+
+/// The hardware a joint's steps carry in their names (doc 21 §21.4), the size in brackets after
+/// it in the project's system ("Dowel (8 × 30 mm)"): one step per piece, so the design itself says
+/// what to buy, kept with it and following undo, rolling back and switching a step off. A feature
+/// carries no other words than its name.
+pub const DOWEL: &str = "Dowel";
+pub const WOOD_SCREW: &str = "Wood screw";
+pub const POCKET_SCREW: &str = "Pocket screw";
+pub const CAM_LOCK: &str = "Cam lock";
+pub const HARDWARE: [&str; 4] = [DOWEL, WOOD_SCREW, POCKET_SCREW, CAM_LOCK];
+
+/// "a × b" for a size of hardware, the unit said once when both are in mm ("8 × 30 mm").
+fn by(a: &str, b: &str) -> String {
+    match (a.strip_suffix(" mm"), b.ends_with(" mm")) {
+        (Some(a), true) => format!("{a} \u{d7} {b}"),
+        _ => format!("{a} \u{d7} {b}"),
+    }
+}
 
 /// What a butt joint's screws are called, as an undo step and a panel heading.
 pub const SCREWS_LABEL: &str = "Screws";
@@ -3960,6 +4055,8 @@ mod tests {
             [[9.0, -125.0, 209.0], [9.0, 0.0, 209.0], [9.0, 125.0, 209.0]]
         );
         assert_eq!(dowel_depths(&c, 30.0), (12.0, 18.0));
+        let before = d.timeline().len();
+        assert!(d.hardware().is_empty());
         d.dowels(&shelf, &side, 8.0, 30.0).expect("dowels");
         let hole = |deep: f64| 3.0 * std::f64::consts::PI * 16.0 * deep;
         let near = |a: f64, b: f64| (a - b).abs() < 1.0;
@@ -3972,6 +4069,16 @@ mod tests {
             .sizes()
             .iter()
             .any(|s| s.name == "dowel" && (s.mm - 8.0).abs() < 1e-9));
+        // The design says what to buy, from its steps' names; rolled back, they are not built.
+        assert_eq!(d.hardware(), [("Dowel (8 \u{d7} 30 mm)".to_string(), 3)]);
+        let named: Vec<String> = d.timeline().iter().map(|s| s.name.clone()).collect();
+        assert!(
+            named.contains(&"Dowel (8 \u{d7} 30 mm) 3".to_string()),
+            "{named:?}"
+        );
+        assert!(named.contains(&"Dowel hole 2".to_string()), "{named:?}");
+        d.roll_to(Some(before)).expect("rolls back");
+        assert!(d.hardware().is_empty(), "{:?}", d.hardware());
     }
 
     /// Three 4 mm screws 45 mm long through an 18 mm side into the end of a shelf: each a 4.5 mm
@@ -4027,6 +4134,10 @@ mod tests {
         assert_eq!(
             wood_screws(mk_units::system::System::Imperial)[1].name,
             "#8"
+        );
+        assert_eq!(
+            d.hardware(),
+            [("Wood screw (4 \u{d7} 45 mm)".to_string(), 3)]
         );
     }
 
@@ -4093,6 +4204,7 @@ mod tests {
         let want = 400.0 * 300.0 * 18.0 - 3.0 * each;
         assert!((v - want).abs() < 1.0, "shelf {v}, worked out {want}");
         assert_eq!(d.undo_label(), Some(POCKETS_LABEL));
+        assert_eq!(d.hardware(), [("Pocket screw (32 mm)".to_string(), 3)]);
     }
 
     /// Three cam locks between an 18 mm shelf and the side, each cam 34 mm from the shelf's end:
@@ -4178,6 +4290,7 @@ mod tests {
         let want = 400.0 * 300.0 * 18.0 - 3.0 * each;
         assert!((v - want).abs() < 1.0, "shelf {v}, worked out {want}");
         assert_eq!(d.undo_label(), Some(CAMS_LABEL));
+        assert_eq!(d.hardware(), [("Cam lock (15 mm)".to_string(), 3)]);
     }
 
     /// A click finds the part under it with the engine's exact pick, as a joint's panel takes

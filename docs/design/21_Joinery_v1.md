@@ -59,6 +59,16 @@ from parts that touch"), as are parts that are not boxes on that face.
 - **Stock & Cut** needs nothing new for a dado or a rabbet: the let-in part is longer by the depth,
   and its box says so. Dowels, screws and cam locks are hardware: they go on the shopping list as
   their own lines (a later step: hardware in the workshop, doc 20).
+  *Built 2026-12-02*: a feature carries no words but its name, so each joint names the step that
+  holds each piece of hardware with what it is and its size in brackets, in the project's system
+  ("Dowel (8 × 30 mm)", "Wood screw (#8 × 1 3/4")", "Pocket screw (32 mm)", "Cam lock (15 mm)";
+  then "… 2", "… 3"), and its other steps plainly ("Dowel hole", "Pilot hole", "Cam bolt way").
+  `Design::hardware` counts the built, switched-on steps with those names, so the design itself
+  says what to buy, saved with it, and a joint undone, rolled back or switched off takes its
+  pieces with it. Stock & Cut's "To buy" lists them under "For the joints", times how many are
+  made ("6 dowels, 8 × 30 mm"). The timeline shows the same names. Not yet: the hardware kept in
+  My workshop (a box of screws is stock too, doc 20), so the list does not yet take away what is
+  on the shelf.
 - **The build** (P5, doc 10): each joint gives a step from its maker words ("Cut a dado 6 mm deep
   across the side for the shelf"), after the parts are cut and before they are assembled; the step
   says which tool, from the workshop's.
