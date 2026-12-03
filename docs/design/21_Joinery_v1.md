@@ -31,7 +31,7 @@ the project's system (D34), and every one can be changed.
 |---|---|---|---|
 | **Dado** (a groove across the middle of a part, a shelf in it) | `solid.press_pull` the let-in part's end face into the other part by the depth, then `solid.combine` cut the other part with it, keeping it: the groove is exactly the part's size | depth one third of the part it goes into (rounded to the grid) | a router, a table saw with a dado stack, or a saw and chisel (`cut.groove`) |
 | **Rabbet** (the same at a part's edge, open on one side) | the same two commands; it is a rabbet because the let-in part meets the other at its edge | depth half the part it goes into | as a dado |
-| **Butt** (end against face, fastened) | no change to the parts; the fasteners are holes (`solid.hole`: clearance through the outer part, pilot into the end of the other) | 2 screws, 4 mm (#8), 25 mm (1 in) from each edge | a drill (`drill.hole`), a screwdriver (`join.screw`) |
+| **Butt** (end against face, fastened) | no change to the parts; the fasteners are holes (`solid.hole`: clearance through the outer part, countersunk, pilot into the end of the other) | screws 4 mm (#8), 2.5 times the outer part long, 25 mm (1 in) from each edge and about every 125 mm (5 in) between, as dowels | a drill (`drill.hole`), a screwdriver (`join.screw`) |
 | **Dowel** | `solid.cylinder` with `operation: cut` into both parts, centred on where they touch | diameter half the thinner part (8 mm in 18 mm stock, 3/8 in in 3/4 in), 30 mm (1 1/4 in) long, 2 for a joint under 150 mm wide, then one each 100 to 150 mm | a drill and a dowel jig (`join.dowel`) |
 | **Pocket screw** | a pocket: `solid.hole` stepped (9.5 mm / 3/8 in counterbore, pilot) along a direction 15 degrees from the face of the part with the pocket | 2 pockets, 150 mm (6 in) apart at most, screw length from the stock (32 mm / 1 1/4 in for 18 to 19 mm) | a pocket-hole jig (`drill.pocket`) |
 | **Cam lock** (knock-down, doc 13) | the cam's housing `solid.hole` in the face of one part (15 mm, 13 mm deep, 34 mm from its edge) and the bolt's hole `solid.hole` in the end of the other (8 mm) | as the usual 15 mm cam and its bolt | a drill with a 15 mm Forstner bit |
@@ -73,7 +73,20 @@ from parts that touch"), as are parts that are not boxes on that face.
    thickness), the rest into the let-in part, so a 30 mm dowel in an 18 mm side goes 12 mm into the
    side and 18 mm into the shelf's end. One undo step, "Dowels", the diameter a named size
    (`dowel`) that "Change a size" changes in place; the holes are `solid.cylinder` cuts. Not yet: the dowels as hardware lines on the shopping list (§21.4).
-3. **Butt with screws** and **pocket screws** (holes; the pocket's angle).
+3. **Butt with screws** and **pocket screws** (holes; the pocket's angle). *Butt with screws built
+   2026-12-02* (STATUS.md, `docs/screens/2026-12-02-screws.png`): "Screws" in the Join group, its
+   button "Screw it together", on the same two parts, at the same places as dowels. It starts with
+   a 4 mm (#8) wood screw through a part 12 mm thick or more (3.5 mm or #6 through a thinner
+   one), as long as the longest standard length no more than two and a half times that part's
+   thickness (45 mm through 18 mm, 1 3/4 in through 3/4 in); the screw is picked from the
+   household sizes of the project's system (3.5, 4, 4.5, 5 mm; #6, #8, #10). Each screw is a hole
+   it passes through freely, right through the outer part from its far face and countersunk for
+   the head (90 degrees metric, 82 inch), and a pilot it bites into, as deep into the let-in
+   part's end as the screw goes, all `solid.hole`. The usual clearance, pilot and head sizes are
+   in `design::WOOD_SCREWS` (not sourced to a standard; the box's own sheet wins). A screw no
+   longer than the outer part is thick, or long enough to come out of the far end, is refused. One
+   undo step, "Screws", the length a named size (`screw`) the pilots follow. *Pocket screws are
+   next.*
 4. **Cam lock**.
 5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;
    maker words on the timeline.

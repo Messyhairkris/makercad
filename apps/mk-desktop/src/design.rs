@@ -1049,7 +1049,7 @@ impl Design {
     }
 
     /// Dowels between the part `inner` and the part `outer` it touches (doc 21 §21.2): at each of
-    /// [`dowel_places`] a hole into each part, `diameter_mm` across (`solid.cylinder`, cut), so a
+    /// [`joint_places`] a hole into each part, `diameter_mm` across (`solid.cylinder`, cut), so a
     /// dowel `length_mm` long sits across where they meet. The hole into `outer` is half the dowel
     /// at most and no deeper than two thirds of `outer`; the rest goes into `inner`. One undo step,
     /// "Dowels", the diameter a named size ("dowel"). Parts that do not touch are refused with why.
@@ -1076,7 +1076,7 @@ impl Design {
             a
         };
         let mut steps = vec![size_param(&name, diameter_mm, "How thick the dowels are")];
-        for at in dowel_places(&c) {
+        for at in joint_places(&c) {
             for (part, deep, sign) in [(outer, into_outer, 1.0), (inner, into_inner, -1.0)] {
                 steps.push((
                     "solid.cylinder",
@@ -1092,6 +1092,66 @@ impl Design {
             }
         }
         self.run_group(DOWELS_LABEL, &steps)
+    }
+
+    /// A butt joint: `screw` screws `length_mm` long through the part `outer` into the end of the
+    /// part `inner` it touches (doc 21 §21.2), at each of [`joint_places`]. Each is a hole the
+    /// screw passes through freely, right through `outer` from its far face and countersunk for
+    /// the head, and a pilot it bites into, as deep into `inner` as the screw goes. One undo step,
+    /// "Screws", the length a named size ("screw") the pilots follow. A screw that would not get
+    /// through `outer` is refused, as are parts that do not touch.
+    pub fn screws(
+        &mut self,
+        inner: &str,
+        outer: &str,
+        screw: &WoodScrew,
+        length_mm: f64,
+    ) -> Result<(), String> {
+        let boxes = self.part_boxes();
+        let find = |name: &str| {
+            boxes
+                .iter()
+                .find(|b| b.name == name)
+                .ok_or_else(|| format!("There is no part called {name}."))
+        };
+        let c = contact(find(inner)?, find(outer)?)?;
+        if length_mm <= c.thick {
+            return Err(format!(
+                "A screw {length_mm} mm long would not reach {inner}: {outer} is {} mm thick.",
+                c.thick
+            ));
+        }
+        let name = free_name(&self.size_names(), "screw");
+        let mut into = [0.0; 3];
+        into[c.axis] = -c.toward;
+        let mut steps = vec![size_param(&name, length_mm, "How long the screws are")];
+        for at in joint_places(&c) {
+            let mut far = at;
+            far[c.axis] += c.toward * c.thick;
+            steps.push((
+                "solid.hole",
+                serde_json::json!({
+                    "position": far,
+                    "direction": into,
+                    "diameter": screw.clearance,
+                    "type": "countersink",
+                    "cs_diameter": screw.head,
+                    "cs_angle": screw.angle,
+                    "targets": [outer]
+                }),
+            ));
+            steps.push((
+                "solid.hole",
+                serde_json::json!({
+                    "position": at,
+                    "direction": into,
+                    "diameter": screw.pilot,
+                    "depth": format!("{name} - {} mm", c.thick),
+                    "targets": [inner]
+                }),
+            ));
+        }
+        self.run_group(SCREWS_LABEL, &steps)
     }
 
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
@@ -2233,11 +2293,100 @@ const TOUCH: f64 = 0.01;
 /// What dowels are called, as an undo step and a panel heading.
 pub const DOWELS_LABEL: &str = "Dowels";
 
-/// Where the dowels between two touching parts go (doc 21 §21.2), each the middle of a dowel on the
-/// face they share (mm): along the long side of where they touch, centred across its thin side,
+/// What a butt joint's screws are called, as an undo step and a panel heading.
+pub const SCREWS_LABEL: &str = "Screws";
+
+/// A wood screw (doc 21 §21.2): its name on the box, how thick it is, the hole it passes through
+/// freely, the pilot it bites into, its countersunk head (mm) and the countersink's angle
+/// (degrees). The usual sizes for plywood and hardwood, not sourced to a standard: the box's own
+/// sheet wins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WoodScrew {
+    pub name: &'static str,
+    pub mm: f64,
+    pub clearance: f64,
+    pub pilot: f64,
+    pub head: f64,
+    pub angle: f64,
+}
+
+/// Inches to mm, for the screw tables.
+const IN: f64 = 25.4;
+
+/// The wood screws a household box holds: metric (90 degree heads), then by gauge (82 degree
+/// heads; 9/64, 11/64 and 13/64 in clearance; 5/64, 3/32 and 7/64 in pilots).
+pub const WOOD_SCREWS: [WoodScrew; 7] = [
+    WoodScrew {
+        name: "3.5 mm",
+        mm: 3.5,
+        clearance: 4.0,
+        pilot: 2.0,
+        head: 7.0,
+        angle: 90.0,
+    },
+    WoodScrew {
+        name: "4 mm",
+        mm: 4.0,
+        clearance: 4.5,
+        pilot: 2.5,
+        head: 8.0,
+        angle: 90.0,
+    },
+    WoodScrew {
+        name: "4.5 mm",
+        mm: 4.5,
+        clearance: 5.0,
+        pilot: 3.0,
+        head: 9.0,
+        angle: 90.0,
+    },
+    WoodScrew {
+        name: "5 mm",
+        mm: 5.0,
+        clearance: 5.5,
+        pilot: 3.0,
+        head: 10.0,
+        angle: 90.0,
+    },
+    WoodScrew {
+        name: "#6",
+        mm: 0.138 * IN,
+        clearance: 9.0 / 64.0 * IN,
+        pilot: 5.0 / 64.0 * IN,
+        head: 0.27 * IN,
+        angle: 82.0,
+    },
+    WoodScrew {
+        name: "#8",
+        mm: 0.164 * IN,
+        clearance: 11.0 / 64.0 * IN,
+        pilot: 3.0 / 32.0 * IN,
+        head: 0.32 * IN,
+        angle: 82.0,
+    },
+    WoodScrew {
+        name: "#10",
+        mm: 0.19 * IN,
+        clearance: 13.0 / 64.0 * IN,
+        pilot: 7.0 / 64.0 * IN,
+        head: 0.37 * IN,
+        angle: 82.0,
+    },
+];
+
+/// The wood screws of `system`: metric by diameter, inches by gauge.
+pub fn wood_screws(system: mk_units::system::System) -> &'static [WoodScrew] {
+    match system {
+        mk_units::system::System::Metric => &WOOD_SCREWS[..4],
+        mk_units::system::System::Imperial => &WOOD_SCREWS[4..],
+    }
+}
+
+/// Where the dowels or the screws between two touching parts go (doc 21 §21.2), each the middle of
+/// one on the face they share (mm): along the long side of where they touch, centred across its thin side,
 /// 25 mm in from each end (a quarter of it when it is short), two at least and one more for each
 /// 125 mm.
-pub fn dowel_places(c: &Contact) -> Vec<[f64; 3]> {
+pub fn joint_places(c: &Contact) -> Vec<[f64; 3]> {
     let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
     let span = |j: usize| c.hi[j] - c.lo[j];
     let (long, thin) = if span(others[0]) >= span(others[1]) {
@@ -3467,7 +3616,7 @@ mod tests {
         let boxes = d.part_boxes();
         let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
         let c = contact(&boxes[1], &boxes[0]).expect("touching");
-        let places = dowel_places(&c);
+        let places = joint_places(&c);
         assert_eq!(
             places,
             [[9.0, -125.0, 209.0], [9.0, 0.0, 209.0], [9.0, 125.0, 209.0]]
@@ -3485,6 +3634,62 @@ mod tests {
             .sizes()
             .iter()
             .any(|s| s.name == "dowel" && (s.mm - 8.0).abs() < 1e-9));
+    }
+
+    /// Three 4 mm screws 45 mm long through an 18 mm side into the end of a shelf: each a 4.5 mm
+    /// hole right through the side, countersunk 8 mm across at 90 degrees (a cone 1.75 mm deep),
+    /// and a 2.5 mm pilot 27 mm into the shelf. One undo step, "Screws", the pilots following the
+    /// "screw" size. A screw no longer than the side is thick is refused.
+    #[test]
+    fn screws_go_through_one_part_into_the_end_of_the_other() {
+        let body_volume = |d: &mut Design, name: &str| -> f64 {
+            let inspected = d
+                .execute(
+                    "document.inspect",
+                    &serde_json::json!({"measure": true, "timeline": false}),
+                )
+                .expect("inspects");
+            inspected["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == name)
+                .and_then(|b| b["volume_mm3"].as_f64())
+                .unwrap_or_else(|| panic!("{name}: {inspected}"))
+        };
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        let boxes = d.part_boxes();
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        let four = WOOD_SCREWS[1];
+        assert_eq!(four.name, "4 mm");
+        let short = d.screws(&shelf, &side, &four, 18.0).unwrap_err();
+        assert!(short.contains("would not reach"), "{short}");
+        d.screws(&shelf, &side, &four, 45.0).expect("screws");
+        let pi = std::f64::consts::PI;
+        let (r, big, sink) = (2.25, 4.0, 1.75);
+        let cone = pi / 3.0 * sink * (big * big + big * r + r * r);
+        let through = 3.0 * (pi * r * r * (18.0 - sink) + cone);
+        let pilots = 3.0 * pi * 1.25 * 1.25 * 27.0;
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let v = body_volume(&mut d, &side);
+        assert!(near(v, 18.0 * 300.0 * 400.0 - through), "side {v}");
+        let v = body_volume(&mut d, &shelf);
+        assert!(near(v, 400.0 * 300.0 * 18.0 - pilots), "shelf {v}");
+        assert_eq!(d.undo_label(), Some(SCREWS_LABEL));
+        assert!(d
+            .sizes()
+            .iter()
+            .any(|s| s.name == "screw" && (s.mm - 45.0).abs() < 1e-9));
+        assert_eq!(
+            wood_screws(mk_units::system::System::Imperial)[1].name,
+            "#8"
+        );
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:

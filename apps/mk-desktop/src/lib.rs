@@ -1065,6 +1065,10 @@ impl MakerApp {
                             let parts = design.part_boxes();
                             (parts.len() > 1).then(|| tools::TaskPanel::dowels(parts, system))
                         }
+                        tools::Tool::Screws => {
+                            let parts = design.part_boxes();
+                            (parts.len() > 1).then(|| tools::TaskPanel::screws(parts, system))
+                        }
                         tools::Tool::Space => Some(tools::TaskPanel::space(
                             design.space,
                             design.extent(),
@@ -1107,6 +1111,7 @@ impl MakerApp {
                                 tools::Tool::Bevel => "Bevelling needs a part",
                                 tools::Tool::LetIn => "A dado or a rabbet needs two parts",
                                 tools::Tool::Dowels => "Dowels need two parts",
+                                tools::Tool::Screws => "Screws need two parts",
                                 _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
@@ -1848,6 +1853,7 @@ impl MakerApp {
                                 tools::Tool::Solid
                                 | tools::Tool::LetIn
                                 | tools::Tool::Dowels
+                                | tools::Tool::Screws
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
                                 | tools::Tool::Material
@@ -2120,6 +2126,12 @@ impl MakerApp {
                 diameter_mm,
                 length_mm,
             } => design.dowels(&inner, &outer, diameter_mm, length_mm),
+            tools::Outcome::Screws {
+                inner,
+                outer,
+                screw,
+                length_mm,
+            } => design.screws(&inner, &outer, &screw, length_mm),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,

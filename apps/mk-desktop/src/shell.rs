@@ -43,7 +43,7 @@ pub const DESIGN_RIBBON: &[(&str, &[Tool])] = &[
     ("Sketch", &[Tool::Outline, Tool::Circle, Tool::Shape]),
     ("Create", &[Tool::Solid, Tool::Hole]),
     ("Modify", &[Tool::Round, Tool::Bevel, Tool::Sizes]),
-    ("Join", &[Tool::LetIn, Tool::Dowels]),
+    ("Join", &[Tool::LetIn, Tool::Dowels, Tool::Screws]),
     ("Choose", &[Tool::Material, Tool::Space]),
 ];
 
@@ -456,6 +456,7 @@ pub fn ribbon(
                                     | Tool::Bevel
                                     | Tool::LetIn
                                     | Tool::Dowels
+                                    | Tool::Screws
                                     | Tool::Material
                             );
                         let (rect, response) =
@@ -1508,7 +1509,7 @@ mod tests {
                 seen.push(*tool);
             }
         }
-        assert_eq!(seen.len(), 12);
+        assert_eq!(seen.len(), 13);
     }
 
     /// The marker let go between two steps keeps the steps left of it; past the last, every

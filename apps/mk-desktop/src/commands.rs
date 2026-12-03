@@ -538,6 +538,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Make",
             Act::OpenTool(crate::tools::Tool::Dowels),
         )),
+        on_design(cmd(
+            "join.screw",
+            "Screws",
+            "Butt joint",
+            "screw screws butt joint fasten countersink pilot drill driver joinery",
+            "Make",
+            Act::OpenTool(crate::tools::Tool::Screws),
+        )),
         later(
             "make.cut",
             "Cut away",

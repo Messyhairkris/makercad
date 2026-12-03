@@ -17,8 +17,8 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{
-    contact, dowel_depths, dowel_places, edge_segments, Contact, Edges, LetIn, PartBox, PickedEdge,
-    Plane, Pull, Side, Size, Top,
+    contact, dowel_depths, edge_segments, joint_places, wood_screws, Contact, Edges, LetIn,
+    PartBox, PickedEdge, Plane, Pull, Side, Size, Top, WoodScrew,
 };
 use crate::drafting;
 use crate::hatch;
@@ -51,6 +51,8 @@ pub enum Tool {
     LetIn,
     /// Dowels across where two parts touch (doc 21).
     Dowels,
+    /// Wood screws through one part into the end of another: a butt joint (doc 21).
+    Screws,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -79,6 +81,7 @@ impl Tool {
             Tool::Bevel => crate::design::BEVEL_LABEL,
             Tool::LetIn => "Dado or rabbet",
             Tool::Dowels => crate::design::DOWELS_LABEL,
+            Tool::Screws => crate::design::SCREWS_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
@@ -104,6 +107,7 @@ impl Tool {
             Tool::Bevel => "Bevel it",
             Tool::LetIn => "Let it in",
             Tool::Dowels => "Add the dowels",
+            Tool::Screws => "Screw it together",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -146,6 +150,11 @@ impl Tool {
             Tool::Dowels => {
                 "Join two parts that touch with wooden dowels, as a dowel jig would: a hole in \
                  each, centred where they meet. Pick the two parts, how thick and how long."
+            }
+            Tool::Screws => {
+                "Join two parts that touch with wood screws, as a butt joint: through one, \
+                 countersunk for the head, into the end of the other, with a pilot hole for \
+                 each. Pick the two parts, the screw and how long."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -216,6 +225,13 @@ pub enum Outcome {
         inner: String,
         outer: String,
         diameter_mm: f64,
+        length_mm: f64,
+    },
+    /// `screw` screws this long (mm) through `outer` into the end of `inner`: a butt joint.
+    Screws {
+        inner: String,
+        outer: String,
+        screw: WoodScrew,
         length_mm: f64,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
@@ -297,6 +313,8 @@ pub struct TaskPanel {
     /// "Dado or rabbet": the parts' boxes, and which two (the one let in, the one it goes into).
     pub parts: Vec<PartBox>,
     pub pair: (usize, usize),
+    /// "Screws": the screw picked, from the household sizes of the project's system.
+    pub wood_screw: Option<WoodScrew>,
 }
 
 /// What a material panel says with no part.
@@ -405,6 +423,47 @@ pub fn dowel_default(c: &Contact, system: System) -> (f64, f64) {
     };
     let fits = sizes.iter().copied().rfind(|&s| s <= thin / 2.0 + 0.01);
     (fits.unwrap_or(sizes[0]), length)
+}
+
+/// What a screws panel says without two parts that touch.
+const NOTHING_TO_SCREW: &str =
+    "Screws need two parts that touch: make a second part against the first.";
+
+/// The screw a butt joint starts with (doc 21 §21.2): 4 mm (#8) through a part 12 mm thick or
+/// more, 3.5 mm (#6) through a thinner one, as long as the longest standard length no more than
+/// two and a half times that part's thickness (45 mm through 18 mm, 1 3/4 in through 3/4 in).
+pub fn screw_default(c: &Contact, system: System) -> (WoodScrew, f64) {
+    let screws = wood_screws(system);
+    let screw = if c.thick < 12.0 { screws[0] } else { screws[1] };
+    let lengths: Vec<f64> = match system {
+        System::Metric => vec![
+            16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 100.0,
+        ],
+        System::Imperial => [
+            8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0, 56.0, 64.0,
+        ]
+        .iter()
+        .map(|s| s * 25.4 / 16.0)
+        .collect(),
+    };
+    let longer = |l: &f64| *l > c.thick + 0.01;
+    let length = lengths
+        .iter()
+        .copied()
+        .rfind(|l| longer(l) && *l <= c.thick * 2.5 + 0.01)
+        .or_else(|| lengths.iter().copied().find(longer))
+        .unwrap_or(c.thick * 2.5);
+    (screw, length)
+}
+
+/// A length as inches in 64ths, reduced (11/64"): how a drill bit for a screw is marked.
+fn in_64ths(mm: f64) -> String {
+    let (mut n, mut d) = ((mm / 25.4 * 64.0).round() as u32, 64);
+    while n % 2 == 0 && d > 1 {
+        n /= 2;
+        d /= 2;
+    }
+    format!("{n}/{d}\"")
 }
 
 /// The depth a dado or a rabbet starts with (doc 21 §21.2): a third of the part it goes into for
@@ -537,6 +596,7 @@ impl TaskPanel {
             volume_mm3: None,
             parts: Vec::new(),
             pair: (0, 0),
+            wood_screw: None,
         }
     }
 
@@ -592,9 +652,26 @@ impl TaskPanel {
         panel
     }
 
-    /// Whether the panel joins two parts ("Dado or rabbet", "Dowels").
+    /// "Screws" among `parts`: the first two that touch the right way round, with the screw a
+    /// butt joint through that thickness starts with.
+    pub fn screws(parts: Vec<PartBox>, system: System) -> Self {
+        let mut panel = Self::let_in(parts, system);
+        panel.tool = Tool::Screws;
+        if panel.parts.len() > 1 {
+            panel.rows = vec![Row {
+                name: "length".into(),
+                label: "How long each screw is".into(),
+                text: String::new(),
+                was_mm: 0.0,
+            }];
+            panel.choose(panel.pair);
+        }
+        panel
+    }
+
+    /// Whether the panel joins two parts ("Dado or rabbet", "Dowels", "Screws").
     pub fn joins(&self) -> bool {
-        matches!(self.tool, Tool::LetIn | Tool::Dowels)
+        matches!(self.tool, Tool::LetIn | Tool::Dowels | Tool::Screws)
     }
 
     /// Chooses the part let in and the part it goes into, and starts the sizes again from what
@@ -606,6 +683,7 @@ impl TaskPanel {
             return;
         };
         let system = self.system;
+        let (screw, screw_length) = screw_default(&c, system);
         let set = |row: &mut Row, mm: f64| {
             row.text = system::show(mm, system);
             row.was_mm = mm;
@@ -620,7 +698,11 @@ impl TaskPanel {
                 set(diameter, d);
                 set(length, l);
             }
+            (Tool::Screws, [length]) => set(length, screw_length),
             _ => {}
+        }
+        if self.tool == Tool::Screws {
+            self.wood_screw = Some(screw);
         }
     }
 
@@ -829,10 +911,12 @@ impl TaskPanel {
     fn let_in_choices(&mut self, ui: &mut Ui, p: &Palette) {
         let names: Vec<String> = self.parts.iter().map(|b| b.name.clone()).collect();
         let mut pair = self.pair;
-        for (label, which, salt) in [
-            ("Let in", 0, "let-in-inner"),
-            ("Goes into", 1, "let-in-outer"),
-        ] {
+        let (first, second) = match self.tool {
+            Tool::Dowels => ("The end of", "Meets"),
+            Tool::Screws => ("Into the end of", "Through"),
+            _ => ("Let in", "Goes into"),
+        };
+        for (label, which, salt) in [(first, 0, "let-in-inner"), (second, 1, "let-in-outer")] {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).size(11.0).strong().color(p.ink));
                 let at = if which == 0 { &mut pair.0 } else { &mut pair.1 };
@@ -849,8 +933,8 @@ impl TaskPanel {
             self.choose(pair);
         }
         let said = match self.contact() {
-            Some(Ok(c)) if self.tool == Tool::Dowels => {
-                let places = dowel_places(&c);
+            Some(Ok(c)) if matches!(self.tool, Tool::Dowels | Tool::Screws) => {
+                let places = joint_places(&c);
                 let apart = places
                     .windows(2)
                     .next()
@@ -861,12 +945,18 @@ impl TaskPanel {
                         format!(", {} apart", system::show(gap, self.system))
                     })
                     .unwrap_or_default();
-                format!(
-                    "{} dowels where {} meets {}{apart}.",
-                    places.len(),
-                    names[self.pair.0],
-                    names[self.pair.1]
-                )
+                let (inner, outer) = (&names[self.pair.0], &names[self.pair.1]);
+                if self.tool == Tool::Screws {
+                    format!(
+                        "{} screws through {outer} into {inner}{apart}.",
+                        places.len()
+                    )
+                } else {
+                    format!(
+                        "{} dowels where {inner} meets {outer}{apart}.",
+                        places.len()
+                    )
+                }
             }
             Some(Ok(c)) => format!(
                 "A {} in {} for {}.",
@@ -878,6 +968,41 @@ impl TaskPanel {
             None => NOTHING_TO_LET_IN.into(),
         };
         ui.label(RichText::new(said).size(11.0).color(p.muted));
+        ui.add_space(4.0);
+    }
+
+    /// A butt joint's screw, from the household sizes of the project's system, and the holes it
+    /// makes.
+    fn screw_choices(&mut self, ui: &mut Ui, p: &Palette) {
+        ui.label(RichText::new("The screw").size(11.0).strong().color(p.ink));
+        let current = self.wood_screw.map(|s| s.name);
+        ui.horizontal(|ui| {
+            for screw in wood_screws(self.system) {
+                if ui
+                    .selectable_label(current == Some(screw.name), screw.name)
+                    .clicked()
+                {
+                    self.wood_screw = Some(*screw);
+                    self.refused = None;
+                }
+            }
+        });
+        if let Some(s) = self.wood_screw {
+            let show = |mm: f64| match self.system {
+                System::Metric => system::show(mm, System::Metric),
+                System::Imperial => in_64ths(mm),
+            };
+            ui.label(
+                RichText::new(format!(
+                    "Through a {} hole countersunk {} across, into a {} pilot.",
+                    show(s.clearance),
+                    show(s.head),
+                    show(s.pilot)
+                ))
+                .size(11.0)
+                .color(p.muted),
+            );
+        }
         ui.add_space(4.0);
     }
 
@@ -1065,6 +1190,7 @@ impl TaskPanel {
             | Tool::Bevel
             | Tool::LetIn
             | Tool::Dowels
+            | Tool::Screws
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -1284,6 +1410,41 @@ impl TaskPanel {
                 None => Err(NOTHING_TO_DOWEL.into()),
             },
             (Tool::Dowels, _) => Err(NOTHING_TO_DOWEL.into()),
+            (Tool::Screws, [length]) => match self.contact() {
+                Some(Ok(c)) => {
+                    let inner = &self.parts[self.pair.0];
+                    let outer = &self.parts[self.pair.1];
+                    let room = inner.hi[c.axis] - inner.lo[c.axis];
+                    let show = |mm: f64| system::show(mm, self.system);
+                    if *length <= c.thick {
+                        Err(format!(
+                            "A screw {} long would not reach {}: {} is {} thick.",
+                            show(*length),
+                            inner.name,
+                            outer.name,
+                            show(c.thick)
+                        ))
+                    } else if *length >= c.thick + room {
+                        Err(format!(
+                            "A screw {} long would come out of the far end of {}.",
+                            show(*length),
+                            inner.name
+                        ))
+                    } else {
+                        Ok(Outcome::Screws {
+                            inner: inner.name.clone(),
+                            outer: outer.name.clone(),
+                            screw: self
+                                .wood_screw
+                                .unwrap_or_else(|| screw_default(&c, self.system).0),
+                            length_mm: *length,
+                        })
+                    }
+                }
+                Some(Err(why)) => Err(why),
+                None => Err(NOTHING_TO_SCREW.into()),
+            },
+            (Tool::Screws, _) => Err(NOTHING_TO_SCREW.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1378,6 +1539,9 @@ impl TaskPanel {
         }
         if self.joins() && self.parts.len() > 1 {
             self.let_in_choices(ui, p);
+            if self.tool == Tool::Screws {
+                self.screw_choices(ui, p);
+            }
         }
         if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
             self.hole_choices(ui, p);
@@ -1482,6 +1646,7 @@ impl TaskPanel {
                 Tool::Bevel => NOTHING_TO_BEVEL,
                 Tool::LetIn => NOTHING_TO_LET_IN,
                 Tool::Dowels => NOTHING_TO_DOWEL,
+                Tool::Screws => NOTHING_TO_SCREW,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -1894,7 +2059,7 @@ pub fn paint_preview(
     {
         let (into_outer, into_inner) = dowel_depths(&c, length_mm);
         let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
-        let places = dowel_places(&c);
+        let places = joint_places(&c);
         let along = |q: [f64; 3], by: f64| {
             let mut q = q;
             q[c.axis] += c.toward * by;
@@ -1908,6 +2073,38 @@ pub fn paint_preview(
         }
         if let Some(tip) = places.last().and_then(|&q| along(q, into_outer)) {
             let note = format!("{} \u{d7} {} dowels", places.len(), size(diameter_mm));
+            drafting::leader(painter, p, tip, &note, &mut placed);
+        }
+    }
+    // Screws: each one from its head on the far face through to its tip, and their size on a leader.
+    if let (
+        Tool::Screws,
+        Ok(Outcome::Screws {
+            screw, length_mm, ..
+        }),
+        Some(Ok(c)),
+    ) = (panel.tool, panel.outcome(), panel.contact())
+    {
+        let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+        let places = joint_places(&c);
+        let along = |q: [f64; 3], by: f64| {
+            let mut q = q;
+            q[c.axis] += c.toward * by;
+            to_screen((q[0], q[1], q[2]))
+        };
+        for &q in &places {
+            if let (Some(head), Some(tip)) = (along(q, c.thick), along(q, c.thick - length_mm)) {
+                painter.line_segment([head, tip], heavy);
+                painter.circle_filled(head, 3.0, p.ink);
+            }
+        }
+        if let Some(tip) = places.last().and_then(|&q| along(q, c.thick)) {
+            let note = format!(
+                "{} \u{d7} {} \u{d7} {} screws",
+                places.len(),
+                screw.name,
+                size(length_mm)
+            );
             drafting::leader(painter, p, tip, &note, &mut placed);
         }
     }
@@ -2061,6 +2258,52 @@ mod tests {
 
         let one = TaskPanel::dowels(vec![side], System::Metric);
         assert_eq!(one.outcome(), Err(NOTHING_TO_DOWEL.to_string()));
+    }
+
+    #[test]
+    fn a_screws_panel_starts_with_a_screw_two_and_a_half_times_the_side() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::screws(vec![side.clone(), shelf], System::Metric);
+        assert_eq!(panel.tool, Tool::Screws);
+        assert_eq!(panel.pair, (1, 0), "through the side into the shelf's end");
+        assert_eq!(texts(&panel), ["45 mm"], "18 mm stock takes a 45 mm screw");
+        assert_eq!(panel.wood_screw.map(|s| s.name), Some("4 mm"));
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::Screws {
+                inner: "Shelf".into(),
+                outer: "Side".into(),
+                screw: crate::design::WOOD_SCREWS[1],
+                length_mm: 45.0
+            })
+        );
+        panel.rows[0].text = "18 mm".into();
+        let short = panel.outcome().unwrap_err();
+        assert!(short.contains("would not reach Shelf"), "{short}");
+        panel.rows[0].text = "500 mm".into();
+        let long = panel.outcome().unwrap_err();
+        assert!(long.contains("far end of Shelf"), "{long}");
+
+        let inch_side = b("Side", [-9.525, -150.0, 0.0], [9.525, 150.0, 400.0]);
+        let inch_shelf = b("Shelf", [9.525, -150.0, 200.0], [409.525, 150.0, 219.05]);
+        let inches = TaskPanel::screws(vec![inch_side, inch_shelf], System::Imperial);
+        assert_eq!(
+            texts(&inches),
+            ["1 3/4\""],
+            "3/4 in stock takes a 1 3/4 in screw"
+        );
+        assert_eq!(inches.wood_screw.map(|s| s.name), Some("#8"));
+        assert_eq!(in_64ths(inches.wood_screw.unwrap().clearance), "11/64\"");
+        assert_eq!(in_64ths(inches.wood_screw.unwrap().pilot), "3/32\"");
+
+        let one = TaskPanel::screws(vec![side], System::Metric);
+        assert_eq!(one.outcome(), Err(NOTHING_TO_SCREW.to_string()));
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

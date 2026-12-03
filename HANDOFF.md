@@ -39,8 +39,9 @@ Kris's to design. So the roadmap (doc 14) leads again:
 1. **Joinery v1** (P3; PM direction 2026-12-02): butt, dado, rabbet, pocket screw, dowel and cam
    lock between parts, with the parts' sizes, the cut list and the stock following. Doc 21 is the
    plan; its §21.5 is the order. Built so far: dado and rabbet ("Dado or rabbet"), dowels
-   ("Dowels"), both in the ribbon's Join group. Next: butt and pocket screws, then the cam lock,
-   then picking the two parts by clicking them and the joint menu sorted by the workshop's tools.
+   ("Dowels"), butt with screws ("Screws"), all in the ribbon's Join group. Next: pocket screws,
+   then the cam lock, then picking the two parts by clicking them and the joint menu sorted by the
+   workshop's tools.
 2. The rest of P3: a sheet's offcuts, the 60-part dresser meter timed (< 300 ms on the reference PC),
    manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
    (D39).
@@ -54,9 +55,9 @@ done alongside by the Crew: see below.
 
 | Area | Where | State |
 |---|---|---|
-| The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 242 desktop tests |
+| The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 244 desktop tests |
 | Modelling: outline, circle, shape, make it solid, sizes, hole, round over, bevel, draw on a side | `design.rs` (engine calls), `tools.rs` (task panels) | Works; each is one undo step, every size a named size |
-| Joinery v1 (doc 21): dado or rabbet, dowels | `design.rs` (`contact`, `let_in`, `dowels`), `tools.rs` (`TaskPanel::let_in`, `dowels`) | Works between two box parts that touch; picked by name. `--shelf` builds a side and a shelf to try them on. Screws and the cam lock are next |
+| Joinery v1 (doc 21): dado or rabbet, dowels, butt screws | `design.rs` (`contact`, `joint_places`, `let_in`, `dowels`, `screws`, `WOOD_SCREWS`), `tools.rs` (`TaskPanel::let_in`, `dowels`, `screws`) | Works between two box parts that touch; picked by name. `--shelf` builds a side and a shelf to try them on. Pocket screws and the cam lock are next |
 | Timeline (roll back), browser, marking menus (face, edge, corner, space) | `shell.rs`, `design.rs` | Works |
 | Drawn dimensions, hatching, halos, ink-only icons | `drafting.rs`, `hatch.rs`, `icons.rs` | Works (doc 19 S3.10, S3.13, S3.14) |
 | Where it goes (the space a design must fit) | `space.rs` | Works |
