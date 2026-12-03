@@ -194,6 +194,7 @@ fn parse_args() -> Result<Args, String> {
                     "dowel" | "dowels" => mk_desktop::tools::Tool::Dowels,
                     "screw" | "screws" | "butt" => mk_desktop::tools::Tool::Screws,
                     "pocket" | "pockets" => mk_desktop::tools::Tool::Pockets,
+                    "cam" | "cams" => mk_desktop::tools::Tool::Cams,
                     "circle" => mk_desktop::tools::Tool::Circle,
                     "shape" => mk_desktop::tools::Tool::Shape,
                     "intent" => mk_desktop::tools::Tool::Intent,
@@ -202,7 +203,7 @@ fn parse_args() -> Result<Args, String> {
                     _ => {
                         return Err(format!(
                             "--tool intent, space, outline, circle, shape, solid, material, sizes, \
-                             hole, round, bevel, dado, dowels, screws or pockets, not {v}"
+                             hole, round, bevel, dado, dowels, screws, pockets or cams, not {v}"
                         ))
                     }
                 });

@@ -1210,6 +1210,47 @@ impl Design {
         self.run_group(POCKETS_LABEL, &steps)
     }
 
+    /// Cam locks between the part `inner` and the part `outer` it touches (doc 21 §21.2), each
+    /// cam's middle `from_end_mm` back from `inner`'s end: at each of [`cams`]' places three
+    /// holes (`solid.hole`, all square to their faces): the cam's round housing up into
+    /// `inner`'s lower face, the bolt's way from `inner`'s end to the cam's middle, and the hole
+    /// the bolt screws into in `outer`'s face. One undo step, "Cam locks". Refused, with why, as
+    /// [`cams`] refuses, or when the parts do not touch.
+    pub fn cam_locks(&mut self, inner: &str, outer: &str, from_end_mm: f64) -> Result<(), String> {
+        let boxes = self.part_boxes();
+        let find = |name: &str| {
+            boxes
+                .iter()
+                .find(|b| b.name == name)
+                .ok_or_else(|| format!("There is no part called {name}."))
+        };
+        let (inner_box, outer_box) = (find(inner)?, find(outer)?);
+        let c = contact(inner_box, outer_box)?;
+        let k = cams(&c, inner_box, from_end_mm).map_err(|no| {
+            no.say(|mm| mk_units::system::show(mm, mk_units::system::System::Metric))
+        })?;
+        let away: [f64; 3] = std::array::from_fn(|i| -k.toward[i]);
+        let hole = |at: &[f64; 3], way: [f64; 3], diameter: f64, depth: f64, part: &str| {
+            (
+                "solid.hole",
+                serde_json::json!({
+                    "position": at,
+                    "direction": way,
+                    "diameter": diameter,
+                    "depth": depth,
+                    "targets": [part]
+                }),
+            )
+        };
+        let mut steps = Vec::new();
+        for (at, housing) in k.places.iter().zip(&k.housings) {
+            steps.push(hole(housing, k.up, CAM_HOUSING, k.housing_depth, inner));
+            steps.push(hole(at, away, CAM_BOLT_WAY, from_end_mm, inner));
+            steps.push(hole(at, k.toward, CAM_BOLT_HOLE, k.bolt_depth, outer));
+        }
+        self.run_group(CAMS_LABEL, &steps)
+    }
+
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
     /// point halfway along it, which picks it. A closed edge (a circle) starts where it ends.
     pub fn edges_of(&mut self, body: &str) -> Vec<PickedEdge> {
@@ -2591,6 +2632,129 @@ pub fn pockets(c: &Contact, length_mm: f64) -> Result<Pockets, NoPocket> {
     })
 }
 
+/// What cam locks are called, as an undo step and a panel heading.
+pub const CAMS_LABEL: &str = "Cam locks";
+
+/// The usual knock-down cam and its bolt (doc 21 §21.2), as a flat-pack drilling sheet has them
+/// (mm): the cam's round housing, the bolt's way through the part to it, and the hole the bolt
+/// screws into in the other part, how deep. Not sourced to a standard: the fitting's own sheet
+/// wins. The hardware is metric, so these are too, in any project.
+pub const CAM_HOUSING: f64 = 15.0;
+pub const CAM_BOLT_WAY: f64 = 8.0;
+pub const CAM_BOLT_HOLE: f64 = 5.0;
+pub const CAM_BOLT_DEPTH: f64 = 11.0;
+/// How far the cam's middle sits from the part's end to start with (mm; 24 is the other usual).
+pub const CAM_FROM_END: f64 = 34.0;
+
+/// Where cam locks go between two touching parts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cams {
+    /// Where each bolt crosses from one part to the other: the joint's places (mm).
+    pub places: Vec<[f64; 3]>,
+    /// Each cam's middle on the let-in part's lower face across its thin side (mm), set back
+    /// from its end.
+    pub housings: Vec<[f64; 3]>,
+    /// The way from the let-in part into the other (a unit vector along the joint).
+    pub toward: [f64; 3],
+    /// Up into the let-in part from the face the cams are set in (a unit vector).
+    pub up: [f64; 3],
+    /// How deep each housing goes: half the part and 4.5 mm more, so the bolt's way, at the
+    /// middle of the part's thickness, runs into it clear of its floor (mm).
+    pub housing_depth: f64,
+    /// How deep each bolt's hole goes into the other part (mm).
+    pub bolt_depth: f64,
+}
+
+/// Why cam locks do not fit (doc 21 §21.2), with the sizes that say so (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoCam {
+    /// The usual 15 mm cam fits a part 15 to 22 mm thick; the one it goes in is this thick.
+    Thickness { thick: f64 },
+    /// The cam would break out of the part's end.
+    TooNear { from_end: f64 },
+    /// The cam would be past the part's far end, this far from the near one.
+    TooFar { from_end: f64, room: f64 },
+    /// The other part is too thin to take the bolt (under 8 mm).
+    ThinOther { other: f64 },
+}
+
+impl NoCam {
+    /// What to tell the maker, each size as `show` writes it (the project's system).
+    pub fn say(&self, show: impl Fn(f64) -> String) -> String {
+        match *self {
+            NoCam::Thickness { thick } => format!(
+                "The usual 15 mm cam fits a part {} to {} thick; this one is {}.",
+                show(15.0),
+                show(22.0),
+                show(thick)
+            ),
+            NoCam::TooNear { from_end } => format!(
+                "A cam {} from the end would break out of it: set it at least {} in.",
+                show(from_end),
+                show(CAM_HOUSING / 2.0 + 3.0)
+            ),
+            NoCam::TooFar { from_end, room } => format!(
+                "A cam {} from the end would be past the part's far end, {} away.",
+                show(from_end),
+                show(room)
+            ),
+            NoCam::ThinOther { other } => format!(
+                "The other part is {} thick: too thin to take the cam's bolt.",
+                show(other)
+            ),
+        }
+    }
+}
+
+/// The cam locks where `inner` meets the part it touches along `c` (doc 21 §21.2), each cam's
+/// middle `from_end` mm back from `inner`'s end, set into its lower face across its thin side,
+/// and each bolt across the joint at the joint's places. Refused as [`NoCam`] says.
+pub fn cams(c: &Contact, inner: &PartBox, from_end: f64) -> Result<Cams, NoCam> {
+    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+    let span = |j: usize| c.hi[j] - c.lo[j];
+    let thin = if span(others[0]) >= span(others[1]) {
+        others[1]
+    } else {
+        others[0]
+    };
+    let thick = span(thin);
+    if !(15.0 - TOUCH..=22.0 + TOUCH).contains(&thick) {
+        return Err(NoCam::Thickness { thick });
+    }
+    if from_end < CAM_HOUSING / 2.0 + 3.0 - TOUCH {
+        return Err(NoCam::TooNear { from_end });
+    }
+    let room = inner.hi[c.axis] - inner.lo[c.axis];
+    if from_end + CAM_HOUSING / 2.0 + 3.0 > room + TOUCH {
+        return Err(NoCam::TooFar { from_end, room });
+    }
+    if c.thick < 8.0 - TOUCH {
+        return Err(NoCam::ThinOther { other: c.thick });
+    }
+    let mut toward = [0.0; 3];
+    toward[c.axis] = c.toward;
+    let mut up = [0.0; 3];
+    up[thin] = 1.0;
+    let places = joint_places(c);
+    let housings = places
+        .iter()
+        .map(|at| {
+            let mut h = *at;
+            h[c.axis] -= c.toward * from_end;
+            h[thin] = c.lo[thin];
+            h
+        })
+        .collect();
+    Ok(Cams {
+        places,
+        housings,
+        toward,
+        up,
+        housing_depth: thick / 2.0 + 4.5,
+        bolt_depth: CAM_BOLT_DEPTH.min(c.thick - 3.0),
+    })
+}
+
 /// Where `inner` touches `outer`, from their boxes (doc 21 §21.3): along one axis a face of each
 /// lies on the other's, and they overlap across the other two. `inner`'s face must lie within
 /// `outer`'s (a shelf's end within a side's face), which says which way round they go. A rabbet
@@ -3929,6 +4093,91 @@ mod tests {
         let want = 400.0 * 300.0 * 18.0 - 3.0 * each;
         assert!((v - want).abs() < 1.0, "shelf {v}, worked out {want}");
         assert_eq!(d.undo_label(), Some(POCKETS_LABEL));
+    }
+
+    /// Three cam locks between an 18 mm shelf and the side, each cam 34 mm from the shelf's end:
+    /// a 15 mm housing 13.5 mm up into the shelf's underside, an 8 mm way for the bolt from the
+    /// shelf's end to the cam's middle, and a 5 mm hole 11 mm into the side for the bolt. The
+    /// side loses the bolt holes exactly; the shelf loses the housings and the ways less where
+    /// each way runs into its housing (worked out across the way: its chord 2·√(4² − y²) times
+    /// the housing's half-chord √(7.5² − y²)). Too near the end, past the far end, or in a part
+    /// too thin for the cam, is refused. One undo step, "Cam locks".
+    #[test]
+    fn cam_locks_are_a_housing_a_bolts_way_and_a_bolts_hole() {
+        let body_volume = |d: &mut Design, name: &str| -> f64 {
+            let inspected = d
+                .execute(
+                    "document.inspect",
+                    &serde_json::json!({"measure": true, "timeline": false}),
+                )
+                .expect("inspects");
+            inspected["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == name)
+                .and_then(|b| b["volume_mm3"].as_f64())
+                .unwrap_or_else(|| panic!("{name}: {inspected}"))
+        };
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        let boxes = d.part_boxes();
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        let c = contact(&boxes[1], &boxes[0]).expect("touching");
+        let k = cams(&c, &boxes[1], CAM_FROM_END).expect("cams");
+        assert_eq!(k.housings[1], [43.0, 0.0, 200.0]);
+        assert_eq!(k.housing_depth, 13.5);
+        assert_eq!(
+            cams(&c, &boxes[1], 5.0),
+            Err(NoCam::TooNear { from_end: 5.0 })
+        );
+        assert_eq!(
+            cams(&c, &boxes[1], 395.0),
+            Err(NoCam::TooFar {
+                from_end: 395.0,
+                room: 400.0
+            })
+        );
+        let mut thin = boxes[1].clone();
+        thin.hi[2] = 212.0;
+        let thin_c = contact(&thin, &boxes[0]).expect("touching");
+        assert_eq!(
+            cams(&thin_c, &thin, CAM_FROM_END),
+            Err(NoCam::Thickness { thick: 12.0 })
+        );
+        d.cam_locks(&shelf, &side, CAM_FROM_END).expect("cam locks");
+        let pi = std::f64::consts::PI;
+        let v = body_volume(&mut d, &side);
+        let bolts = 3.0 * pi * 2.5 * 2.5 * 11.0;
+        assert!((v - (18.0 * 300.0 * 400.0 - bolts)).abs() < 1.0, "side {v}");
+        // Where each way runs into its housing, by Simpson's rule across the way's width.
+        let n = 20_000;
+        let h = 8.0 / n as f64;
+        let f = |y: f64| 2.0 * (16.0 - y * y).max(0.0).sqrt() * (56.25 - y * y).sqrt();
+        let overlap = (0..=n)
+            .map(|i| {
+                let w = if i == 0 || i == n {
+                    1.0
+                } else if i % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                w * f(-4.0 + h * i as f64)
+            })
+            .sum::<f64>()
+            * h
+            / 3.0;
+        let each = pi * 7.5 * 7.5 * 13.5 + pi * 16.0 * 34.0 - overlap;
+        let v = body_volume(&mut d, &shelf);
+        let want = 400.0 * 300.0 * 18.0 - 3.0 * each;
+        assert!((v - want).abs() < 1.0, "shelf {v}, worked out {want}");
+        assert_eq!(d.undo_label(), Some(CAMS_LABEL));
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:

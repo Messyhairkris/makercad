@@ -70,6 +70,7 @@ pub const SVGS: &[(&str, &str)] = &[
     ("env.soft", include_str!("../assets/icons/env.soft.svg")),
     ("env.space", include_str!("../assets/icons/env.space.svg")),
     ("env.stock", include_str!("../assets/icons/env.stock.svg")),
+    ("join.cam", include_str!("../assets/icons/join.cam.svg")),
     (
         "join.pocket",
         include_str!("../assets/icons/join.pocket.svg"),

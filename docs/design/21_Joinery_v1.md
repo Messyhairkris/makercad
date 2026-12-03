@@ -106,7 +106,17 @@ from parts that touch"), as are parts that are not boxes on that face.
    far enough back to clear the face, the wedge past the mouth below the face equals the wedge
    behind it, and each pocket takes exactly π·4.75²·(the pocket's depth) plus the pilot, to
    1 mm³. Worth raising with SolidCraft: a hole's run-on could follow its angle to the face.
-4. **Cam lock**.
+4. **Cam lock**. *Built 2026-12-02* (STATUS.md, `docs/screens/2026-12-02-cams.png`): "Cam locks"
+   in the Join group, its button "Fit the cam locks", on the same two parts, at the joint's
+   places. Each is three square holes (`solid.hole`): the cam's 15 mm housing up into the let-in
+   part's lower face, half its thickness and 4.5 mm more deep (13.5 mm in 18 mm), its middle 34 mm
+   from the part's end to start with (24 mm is the other usual one); the bolt's 8 mm way from the
+   part's end, at the middle of its thickness, to the cam's middle; and the 5 mm hole the bolt
+   screws into, 11 mm into the other part's face (3 mm short of its far face if thinner). The
+   sizes are `design::CAM_*`, metric in any project because the hardware is. Refused in the
+   project's units (`design::NoCam`): a part outside 15 to 22 mm thick, a cam that would break
+   out of the end or sit past the far end, another part under 8 mm. One undo step, "Cam locks".
+   Measured to 1 mm³, the way's run into the housing worked out across its width.
 5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;
    maker words on the timeline.
 

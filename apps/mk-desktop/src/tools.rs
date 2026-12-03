@@ -17,8 +17,8 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{
-    contact, dowel_depths, edge_segments, joint_places, pockets, wood_screws, Contact, Edges,
-    LetIn, PartBox, PickedEdge, Plane, Pull, Side, Size, Top, WoodScrew,
+    cams, contact, dowel_depths, edge_segments, joint_places, pockets, wood_screws, Contact, Edges,
+    LetIn, PartBox, PickedEdge, Plane, Pull, Side, Size, Top, WoodScrew, CAM_FROM_END,
 };
 use crate::drafting;
 use crate::hatch;
@@ -55,6 +55,8 @@ pub enum Tool {
     Screws,
     /// Pocket screws from the underside of one part into another, as a pocket-hole jig (doc 21).
     Pockets,
+    /// Knock-down cam locks: a cam set into one part, its bolt screwed into the other (doc 21).
+    Cams,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -85,6 +87,7 @@ impl Tool {
             Tool::Dowels => crate::design::DOWELS_LABEL,
             Tool::Screws => crate::design::SCREWS_LABEL,
             Tool::Pockets => crate::design::POCKETS_LABEL,
+            Tool::Cams => crate::design::CAMS_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
@@ -112,6 +115,7 @@ impl Tool {
             Tool::Dowels => "Add the dowels",
             Tool::Screws => "Screw it together",
             Tool::Pockets => "Drill the pockets",
+            Tool::Cams => "Fit the cam locks",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -164,6 +168,11 @@ impl Tool {
                 "Join two parts with pocket screws, as a pocket-hole jig would: angled pockets \
                  drilled into the underside of one part, each screw driven out of its end into \
                  the other. Nothing shows on the other part's far face."
+            }
+            Tool::Cams => {
+                "Knock-down fittings, as flat-pack furniture has them: a round cam set into the \
+                 underside of one part and a bolt screwed into the other, so it comes apart \
+                 again. Pick the two parts and how far the cam sits from the end."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -248,6 +257,12 @@ pub enum Outcome {
         inner: String,
         outer: String,
         length_mm: f64,
+    },
+    /// Cam locks set into `inner` this far (mm) from its end, their bolts into `outer`.
+    Cams {
+        inner: String,
+        outer: String,
+        from_end_mm: f64,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
     Circle {
@@ -513,6 +528,10 @@ pub fn pocket_default(c: &Contact, system: System) -> f64 {
     }
 }
 
+/// What a cam locks panel says without two parts that touch.
+const NOTHING_TO_CAM: &str =
+    "Cam locks need two parts that touch: make a second part against the first.";
+
 /// The depth a dado or a rabbet starts with (doc 21 §21.2): a third of the part it goes into for
 /// a dado, half for a rabbet, rounded down to 0.5 mm or a sixteenth of an inch.
 pub fn let_in_default(c: &Contact, system: System) -> f64 {
@@ -738,8 +757,25 @@ impl TaskPanel {
     pub fn joins(&self) -> bool {
         matches!(
             self.tool,
-            Tool::LetIn | Tool::Dowels | Tool::Screws | Tool::Pockets
+            Tool::LetIn | Tool::Dowels | Tool::Screws | Tool::Pockets | Tool::Cams
         )
+    }
+
+    /// "Cam locks" among `parts`: the first two that touch the right way round, each cam the
+    /// usual distance from the end.
+    pub fn cams(parts: Vec<PartBox>, system: System) -> Self {
+        let mut panel = Self::let_in(parts, system);
+        panel.tool = Tool::Cams;
+        if panel.parts.len() > 1 {
+            panel.rows = vec![Row {
+                name: "from_end".into(),
+                label: "How far each cam is from the end".into(),
+                text: String::new(),
+                was_mm: 0.0,
+            }];
+            panel.choose(panel.pair);
+        }
+        panel
     }
 
     /// Chooses the part let in and the part it goes into, and starts the sizes again from what
@@ -768,6 +804,7 @@ impl TaskPanel {
             }
             (Tool::Screws, [length]) => set(length, screw_length),
             (Tool::Pockets, [length]) => set(length, pocket_default(&c, system)),
+            (Tool::Cams, [from_end]) => set(from_end, CAM_FROM_END),
             _ => {}
         }
         if self.tool == Tool::Screws {
@@ -984,6 +1021,7 @@ impl TaskPanel {
             Tool::Dowels => ("The end of", "Meets"),
             Tool::Screws => ("Into the end of", "Through"),
             Tool::Pockets => ("Pockets in", "Screwed into"),
+            Tool::Cams => ("Cams in", "Bolted into"),
             _ => ("Let in", "Goes into"),
         };
         for (label, which, salt) in [(first, 0, "let-in-inner"), (second, 1, "let-in-outer")] {
@@ -1003,7 +1041,12 @@ impl TaskPanel {
             self.choose(pair);
         }
         let said = match self.contact() {
-            Some(Ok(c)) if matches!(self.tool, Tool::Dowels | Tool::Screws | Tool::Pockets) => {
+            Some(Ok(c))
+                if matches!(
+                    self.tool,
+                    Tool::Dowels | Tool::Screws | Tool::Pockets | Tool::Cams
+                ) =>
+            {
                 let places = joint_places(&c);
                 let apart = places
                     .windows(2)
@@ -1016,7 +1059,12 @@ impl TaskPanel {
                     })
                     .unwrap_or_default();
                 let (inner, outer) = (&names[self.pair.0], &names[self.pair.1]);
-                if self.tool == Tool::Pockets {
+                if self.tool == Tool::Cams {
+                    format!(
+                        "{} cam locks in {inner}, bolted into {outer}{apart}.",
+                        places.len()
+                    )
+                } else if self.tool == Tool::Pockets {
                     format!(
                         "{} pockets in {inner}, screwed into {outer}{apart}.",
                         places.len()
@@ -1267,6 +1315,7 @@ impl TaskPanel {
             | Tool::Dowels
             | Tool::Screws
             | Tool::Pockets
+            | Tool::Cams
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -1534,6 +1583,19 @@ impl TaskPanel {
                 None => Err(NOTHING_TO_POCKET.into()),
             },
             (Tool::Pockets, _) => Err(NOTHING_TO_POCKET.into()),
+            (Tool::Cams, [from_end]) => match self.contact() {
+                Some(Ok(c)) => match cams(&c, &self.parts[self.pair.0], *from_end) {
+                    Ok(_) => Ok(Outcome::Cams {
+                        inner: self.parts[self.pair.0].name.clone(),
+                        outer: self.parts[self.pair.1].name.clone(),
+                        from_end_mm: *from_end,
+                    }),
+                    Err(no) => Err(no.say(|mm| system::show(mm, self.system))),
+                },
+                Some(Err(why)) => Err(why),
+                None => Err(NOTHING_TO_CAM.into()),
+            },
+            (Tool::Cams, _) => Err(NOTHING_TO_CAM.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1737,6 +1799,7 @@ impl TaskPanel {
                 Tool::Dowels => NOTHING_TO_DOWEL,
                 Tool::Screws => NOTHING_TO_SCREW,
                 Tool::Pockets => NOTHING_TO_POCKET,
+                Tool::Cams => NOTHING_TO_CAM,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -2224,6 +2287,34 @@ pub fn paint_preview(
             }
         }
     }
+    // Cam locks: each cam's housing as a ring on the face it is set in, and the bolt from the
+    // other part to the cam's middle; the distance on a leader.
+    if let (Tool::Cams, Ok(Outcome::Cams { from_end_mm, .. }), Some(Ok(c))) =
+        (panel.tool, panel.outcome(), panel.contact())
+    {
+        if let Ok(k) = cams(&c, &panel.parts[panel.pair.0], from_end_mm) {
+            let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+            let at = |q: &[f64; 3], by: f64| {
+                to_screen((
+                    q[0] + k.toward[0] * by,
+                    q[1] + k.toward[1] * by,
+                    q[2] + k.toward[2] * by,
+                ))
+            };
+            for (q, h) in k.places.iter().zip(&k.housings) {
+                if let (Some(head), Some(tip)) = (at(q, -from_end_mm), at(q, k.bolt_depth)) {
+                    painter.line_segment([head, tip], heavy);
+                }
+                if let Some(ring) = at(h, 0.0) {
+                    painter.circle_stroke(ring, 5.0, heavy);
+                }
+            }
+            if let Some(tip) = k.housings.last().and_then(|h| at(h, 0.0)) {
+                let note = format!("{} cam locks, {} in", k.places.len(), size(from_end_mm));
+                drafting::leader(painter, p, tip, &note, &mut placed);
+            }
+        }
+    }
     let treated = match panel.outcome() {
         Ok(Outcome::Round {
             edges,
@@ -2471,6 +2562,44 @@ mod tests {
 
         let one = TaskPanel::pockets(vec![side], System::Metric);
         assert_eq!(one.outcome(), Err(NOTHING_TO_POCKET.to_string()));
+    }
+
+    #[test]
+    fn a_cam_locks_panel_starts_34_mm_from_the_end() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::cams(vec![side.clone(), shelf], System::Metric);
+        assert_eq!(panel.tool, Tool::Cams);
+        assert_eq!(
+            panel.pair,
+            (1, 0),
+            "cams in the shelf, bolted into the side"
+        );
+        assert_eq!(texts(&panel), ["34 mm"]);
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::Cams {
+                inner: "Shelf".into(),
+                outer: "Side".into(),
+                from_end_mm: 34.0
+            })
+        );
+        panel.rows[0].text = "5 mm".into();
+        let near = panel.outcome().unwrap_err();
+        assert!(near.contains("would break out"), "{near}");
+
+        let thin = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 212.0]);
+        let thin = TaskPanel::cams(vec![side.clone(), thin], System::Metric);
+        let why = thin.outcome().unwrap_err();
+        assert!(why.contains("15 mm to 22 mm thick"), "{why}");
+
+        let one = TaskPanel::cams(vec![side], System::Metric);
+        assert_eq!(one.outcome(), Err(NOTHING_TO_CAM.to_string()));
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

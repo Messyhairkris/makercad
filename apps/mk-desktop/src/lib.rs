@@ -1073,6 +1073,10 @@ impl MakerApp {
                             let parts = design.part_boxes();
                             (parts.len() > 1).then(|| tools::TaskPanel::pockets(parts, system))
                         }
+                        tools::Tool::Cams => {
+                            let parts = design.part_boxes();
+                            (parts.len() > 1).then(|| tools::TaskPanel::cams(parts, system))
+                        }
                         tools::Tool::Space => Some(tools::TaskPanel::space(
                             design.space,
                             design.extent(),
@@ -1117,6 +1121,7 @@ impl MakerApp {
                                 tools::Tool::Dowels => "Dowels need two parts",
                                 tools::Tool::Screws => "Screws need two parts",
                                 tools::Tool::Pockets => "Pocket screws need two parts",
+                                tools::Tool::Cams => "Cam locks need two parts",
                                 _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
@@ -1860,6 +1865,7 @@ impl MakerApp {
                                 | tools::Tool::Dowels
                                 | tools::Tool::Screws
                                 | tools::Tool::Pockets
+                                | tools::Tool::Cams
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
                                 | tools::Tool::Material
@@ -2143,6 +2149,11 @@ impl MakerApp {
                 outer,
                 length_mm,
             } => design.pocket_screws(&inner, &outer, length_mm),
+            tools::Outcome::Cams {
+                inner,
+                outer,
+                from_end_mm,
+            } => design.cam_locks(&inner, &outer, from_end_mm),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,

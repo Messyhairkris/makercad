@@ -554,6 +554,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Make",
             Act::OpenTool(crate::tools::Tool::Pockets),
         )),
+        on_design(cmd(
+            "join.cam",
+            "Cam locks",
+            "Knock-down fitting",
+            "cam lock camlock knock down flat pack connector bolt fitting joint joinery",
+            "Make",
+            Act::OpenTool(crate::tools::Tool::Cams),
+        )),
         later(
             "make.cut",
             "Cut away",
@@ -961,6 +969,7 @@ mod tests {
             ("dowel", "Dowels"),
             ("butt joint", "Screws"),
             ("pocket screw", "Pocket screws"),
+            ("flat pack", "Cam locks"),
         ] {
             assert_eq!(first(query), expected, "{query:?}");
         }
