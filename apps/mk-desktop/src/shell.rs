@@ -42,10 +42,8 @@ pub const TIMELINE_H: f32 = 34.0;
 pub const DESIGN_RIBBON: &[(&str, &[Tool])] = &[
     ("Sketch", &[Tool::Outline, Tool::Circle, Tool::Shape]),
     ("Create", &[Tool::Solid, Tool::Hole]),
-    (
-        "Modify",
-        &[Tool::Round, Tool::Bevel, Tool::LetIn, Tool::Sizes],
-    ),
+    ("Modify", &[Tool::Round, Tool::Bevel, Tool::Sizes]),
+    ("Join", &[Tool::LetIn, Tool::Dowels]),
     ("Choose", &[Tool::Material, Tool::Space]),
 ];
 
@@ -453,7 +451,12 @@ pub fn ribbon(
                         let dim = !m.has_part
                             && matches!(
                                 tool,
-                                Tool::Hole | Tool::Round | Tool::Bevel | Tool::LetIn | Tool::Material
+                                Tool::Hole
+                                    | Tool::Round
+                                    | Tool::Bevel
+                                    | Tool::LetIn
+                                    | Tool::Dowels
+                                    | Tool::Material
                             );
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(36.0, 30.0), Sense::click());
@@ -1505,7 +1508,7 @@ mod tests {
                 seen.push(*tool);
             }
         }
-        assert_eq!(seen.len(), 11);
+        assert_eq!(seen.len(), 12);
     }
 
     /// The marker let go between two steps keeps the steps left of it; past the last, every

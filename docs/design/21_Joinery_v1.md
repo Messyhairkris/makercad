@@ -63,7 +63,16 @@ from parts that touch"), as are parts that are not boxes on that face.
 ## 21.5 Order of building
 
 1. **Dado and rabbet** (one command, "Dado or rabbet", its button "Let it in", named by where the parts meet). *Built 2026-12-02* (STATUS.md, `docs/screens/2026-12-02-dado.png`): picked by name for now, not yet by clicking the parts.
-2. **Dowels** (holes across the joint in both parts).
+2. **Dowels** (holes across the joint in both parts). *Built 2026-12-02* (STATUS.md,
+   `docs/screens/2026-12-02-dowels.png`): "Dowels" in the Join group of the ribbon, its button "Add
+   the dowels". It opens on the same pair "Dado or rabbet" would, starting with the thickest
+   standard dowel no more than half the let-in part's thickness (6, 8, 10 or 12 mm; 1/4, 5/16, 3/8
+   or 1/2 in) and 30 mm (1 1/4 in) long; a dowel as thick as that part is refused. Places along the
+   joint: 25 mm in from each end (a quarter of a short joint), one about every 125 mm between, two
+   at least. Each dowel goes into the outer part min(half its length, two thirds of that part's
+   thickness), the rest into the let-in part, so a 30 mm dowel in an 18 mm side goes 12 mm into the
+   side and 18 mm into the shelf's end. One undo step, "Dowels", the diameter a named size
+   (`dowel`) that "Change a size" changes in place; the holes are `solid.cylinder` cuts. Not yet: the dowels as hardware lines on the shopping list (§21.4).
 3. **Butt with screws** and **pocket screws** (holes; the pocket's angle).
 4. **Cam lock**.
 5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;

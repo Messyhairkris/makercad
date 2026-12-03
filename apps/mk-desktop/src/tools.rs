@@ -17,8 +17,8 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{
-    contact, edge_segments, Contact, Edges, LetIn, PartBox, PickedEdge, Plane, Pull, Side, Size,
-    Top,
+    contact, dowel_depths, dowel_places, edge_segments, Contact, Edges, LetIn, PartBox, PickedEdge,
+    Plane, Pull, Side, Size, Top,
 };
 use crate::drafting;
 use crate::hatch;
@@ -49,6 +49,8 @@ pub enum Tool {
     Bevel,
     /// Let one part into another it touches: a dado or a rabbet (doc 21).
     LetIn,
+    /// Dowels across where two parts touch (doc 21).
+    Dowels,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -76,6 +78,7 @@ impl Tool {
             Tool::Round => crate::design::ROUND_LABEL,
             Tool::Bevel => crate::design::BEVEL_LABEL,
             Tool::LetIn => "Dado or rabbet",
+            Tool::Dowels => crate::design::DOWELS_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
@@ -100,6 +103,7 @@ impl Tool {
             Tool::Round => "Round it",
             Tool::Bevel => "Bevel it",
             Tool::LetIn => "Let it in",
+            Tool::Dowels => "Add the dowels",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -138,6 +142,10 @@ impl Tool {
                 "Let one part into another it touches, as a shelf into a side: a groove is cut \
                  exactly its size and it goes in by the depth. Across the middle it is a dado, \
                  at the edge a rabbet."
+            }
+            Tool::Dowels => {
+                "Join two parts that touch with wooden dowels, as a dowel jig would: a hole in \
+                 each, centred where they meet. Pick the two parts, how thick and how long."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -202,6 +210,13 @@ pub enum Outcome {
         inner: String,
         outer: String,
         depth_mm: f64,
+    },
+    /// Dowels this thick and long (mm) across where `inner` meets `outer`.
+    Dowels {
+        inner: String,
+        outer: String,
+        diameter_mm: f64,
+        length_mm: f64,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
     Circle {
@@ -365,6 +380,32 @@ const NOTHING_TO_BEVEL: &str =
 /// What a dado or rabbet panel says without two parts that touch.
 const NOTHING_TO_LET_IN: &str =
     "A dado or a rabbet needs two parts that touch: make a second part against the first.";
+
+/// What a dowels panel says without two parts that touch.
+const NOTHING_TO_DOWEL: &str =
+    "Dowels need two parts that touch: make a second part against the first.";
+
+/// The dowel a joint starts with (doc 21 §21.2): the thickest standard dowel no more than half as
+/// thick as the part let in (6, 8, 10 or 12 mm; 1/4, 5/16, 3/8 or 1/2 in), 30 mm (1 1/4 in) long.
+pub fn dowel_default(c: &Contact, system: System) -> (f64, f64) {
+    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+    let thin = others
+        .iter()
+        .map(|&j| c.hi[j] - c.lo[j])
+        .fold(f64::INFINITY, f64::min);
+    let (sizes, length): (Vec<f64>, f64) = match system {
+        System::Metric => (vec![6.0, 8.0, 10.0, 12.0], 30.0),
+        System::Imperial => (
+            [4.0, 5.0, 6.0, 8.0]
+                .iter()
+                .map(|s| s * 25.4 / 16.0)
+                .collect(),
+            31.75,
+        ),
+    };
+    let fits = sizes.iter().copied().rfind(|&s| s <= thin / 2.0 + 0.01);
+    (fits.unwrap_or(sizes[0]), length)
+}
 
 /// The depth a dado or a rabbet starts with (doc 21 §21.2): a third of the part it goes into for
 /// a dado, half for a rabbet, rounded down to 0.5 mm or a sixteenth of an inch.
@@ -530,16 +571,56 @@ impl TaskPanel {
         Some(contact(self.parts.get(inner)?, self.parts.get(outer)?))
     }
 
-    /// Chooses the part let in and the part it goes into, and starts the depth again from what
+    /// "Dowels" among `parts`: the first two that touch the right way round, with the dowel that
+    /// joint starts with.
+    pub fn dowels(parts: Vec<PartBox>, system: System) -> Self {
+        let mut panel = Self::let_in(parts, system);
+        panel.tool = Tool::Dowels;
+        if panel.parts.len() > 1 {
+            let row = |name: &str, label: &str| Row {
+                name: name.into(),
+                label: label.into(),
+                text: String::new(),
+                was_mm: 0.0,
+            };
+            panel.rows = vec![
+                row("diameter", "How thick the dowels are"),
+                row("length", "How long each dowel is"),
+            ];
+            panel.choose(panel.pair);
+        }
+        panel
+    }
+
+    /// Whether the panel joins two parts ("Dado or rabbet", "Dowels").
+    pub fn joins(&self) -> bool {
+        matches!(self.tool, Tool::LetIn | Tool::Dowels)
+    }
+
+    /// Chooses the part let in and the part it goes into, and starts the sizes again from what
     /// that joint starts with.
     pub fn choose(&mut self, pair: (usize, usize)) {
         self.pair = pair;
         self.refused = None;
-        if let (Some(Ok(c)), Some(row)) = (self.contact(), self.rows.first_mut()) {
-            let mm = let_in_default(&c, self.system);
-            row.text = system::show(mm, self.system);
+        let Some(Ok(c)) = self.contact() else {
+            return;
+        };
+        let system = self.system;
+        let set = |row: &mut Row, mm: f64| {
+            row.text = system::show(mm, system);
             row.was_mm = mm;
-            row.label = format!("How deep the {} goes", c.kind.words().to_lowercase());
+        };
+        match (self.tool, self.rows.as_mut_slice()) {
+            (Tool::LetIn, [depth]) => {
+                set(depth, let_in_default(&c, system));
+                depth.label = format!("How deep the {} goes", c.kind.words().to_lowercase());
+            }
+            (Tool::Dowels, [diameter, length]) => {
+                let (d, l) = dowel_default(&c, system);
+                set(diameter, d);
+                set(length, l);
+            }
+            _ => {}
         }
     }
 
@@ -768,6 +849,25 @@ impl TaskPanel {
             self.choose(pair);
         }
         let said = match self.contact() {
+            Some(Ok(c)) if self.tool == Tool::Dowels => {
+                let places = dowel_places(&c);
+                let apart = places
+                    .windows(2)
+                    .next()
+                    .map(|w| {
+                        let gap = (0..3)
+                            .map(|j| (w[1][j] - w[0][j]).abs())
+                            .fold(0.0, f64::max);
+                        format!(", {} apart", system::show(gap, self.system))
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "{} dowels where {} meets {}{apart}.",
+                    places.len(),
+                    names[self.pair.0],
+                    names[self.pair.1]
+                )
+            }
             Some(Ok(c)) => format!(
                 "A {} in {} for {}.",
                 c.kind.words().to_lowercase(),
@@ -964,6 +1064,7 @@ impl TaskPanel {
             | Tool::Round
             | Tool::Bevel
             | Tool::LetIn
+            | Tool::Dowels
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -1157,6 +1258,32 @@ impl TaskPanel {
                 None => Err(NOTHING_TO_LET_IN.into()),
             },
             (Tool::LetIn, _) => Err(NOTHING_TO_LET_IN.into()),
+            (Tool::Dowels, [diameter, length]) => match self.contact() {
+                Some(Ok(c)) => {
+                    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+                    let thin = others
+                        .iter()
+                        .map(|&j| c.hi[j] - c.lo[j])
+                        .fold(f64::INFINITY, f64::min);
+                    if *diameter >= thin {
+                        Err(format!(
+                            "A dowel {} thick is as thick as the part it goes into ({}).",
+                            system::show(*diameter, self.system),
+                            system::show(thin, self.system)
+                        ))
+                    } else {
+                        Ok(Outcome::Dowels {
+                            inner: self.parts[self.pair.0].name.clone(),
+                            outer: self.parts[self.pair.1].name.clone(),
+                            diameter_mm: *diameter,
+                            length_mm: *length,
+                        })
+                    }
+                }
+                Some(Err(why)) => Err(why),
+                None => Err(NOTHING_TO_DOWEL.into()),
+            },
+            (Tool::Dowels, _) => Err(NOTHING_TO_DOWEL.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1249,7 +1376,7 @@ impl TaskPanel {
             }
             ui.add_space(4.0);
         }
-        if self.tool == Tool::LetIn && self.parts.len() > 1 {
+        if self.joins() && self.parts.len() > 1 {
             self.let_in_choices(ui, p);
         }
         if self.tool == Tool::Hole && self.top.is_some() && self.rows.len() == 4 {
@@ -1354,6 +1481,7 @@ impl TaskPanel {
                 Tool::Round => NOTHING_TO_ROUND,
                 Tool::Bevel => NOTHING_TO_BEVEL,
                 Tool::LetIn => NOTHING_TO_LET_IN,
+                Tool::Dowels => NOTHING_TO_DOWEL,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -1753,6 +1881,36 @@ pub fn paint_preview(
             drafting::leader(painter, p, tip, &note, &mut placed);
         }
     }
+    // Dowels: each one across where the parts meet, as long as it is, and their size on a leader.
+    if let (
+        Tool::Dowels,
+        Ok(Outcome::Dowels {
+            diameter_mm,
+            length_mm,
+            ..
+        }),
+        Some(Ok(c)),
+    ) = (panel.tool, panel.outcome(), panel.contact())
+    {
+        let (into_outer, into_inner) = dowel_depths(&c, length_mm);
+        let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+        let places = dowel_places(&c);
+        let along = |q: [f64; 3], by: f64| {
+            let mut q = q;
+            q[c.axis] += c.toward * by;
+            to_screen((q[0], q[1], q[2]))
+        };
+        for &q in &places {
+            if let (Some(a), Some(b)) = (along(q, -into_inner), along(q, into_outer)) {
+                painter.line_segment([a, b], heavy);
+                painter.circle_filled(a + (b - a) / 2.0, 2.5, p.ink);
+            }
+        }
+        if let Some(tip) = places.last().and_then(|&q| along(q, into_outer)) {
+            let note = format!("{} \u{d7} {} dowels", places.len(), size(diameter_mm));
+            drafting::leader(painter, p, tip, &note, &mut placed);
+        }
+    }
     let treated = match panel.outcome() {
         Ok(Outcome::Round {
             edges,
@@ -1860,6 +2018,49 @@ mod tests {
 
         let one = TaskPanel::let_in(vec![side], System::Metric);
         assert_eq!(one.outcome(), Err(NOTHING_TO_LET_IN.to_string()));
+    }
+
+    #[test]
+    fn a_dowels_panel_starts_with_the_thickest_dowel_that_fits() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::dowels(vec![side.clone(), shelf], System::Metric);
+        assert_eq!(panel.tool, Tool::Dowels);
+        assert_eq!(panel.pair, (1, 0), "the shelf's end against the side");
+        assert_eq!(
+            texts(&panel),
+            ["8 mm", "30 mm"],
+            "18 mm stock takes 8 mm dowels"
+        );
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::Dowels {
+                inner: "Shelf".into(),
+                outer: "Side".into(),
+                diameter_mm: 8.0,
+                length_mm: 30.0
+            })
+        );
+        panel.rows[0].text = "18 mm".into();
+        let thick = panel.outcome().unwrap_err();
+        assert!(thick.contains("as thick as"), "{thick}");
+
+        let inch_side = b("Side", [-9.525, -150.0, 0.0], [9.525, 150.0, 400.0]);
+        let inch_shelf = b("Shelf", [9.525, -150.0, 200.0], [409.525, 150.0, 219.05]);
+        let inches = TaskPanel::dowels(vec![inch_side, inch_shelf], System::Imperial);
+        assert_eq!(
+            texts(&inches),
+            ["3/8\"", "1 1/4\""],
+            "3/4 in stock takes 3/8 in"
+        );
+
+        let one = TaskPanel::dowels(vec![side], System::Metric);
+        assert_eq!(one.outcome(), Err(NOTHING_TO_DOWEL.to_string()));
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

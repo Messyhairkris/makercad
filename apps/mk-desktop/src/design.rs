@@ -1048,6 +1048,52 @@ impl Design {
         )
     }
 
+    /// Dowels between the part `inner` and the part `outer` it touches (doc 21 §21.2): at each of
+    /// [`dowel_places`] a hole into each part, `diameter_mm` across (`solid.cylinder`, cut), so a
+    /// dowel `length_mm` long sits across where they meet. The hole into `outer` is half the dowel
+    /// at most and no deeper than two thirds of `outer`; the rest goes into `inner`. One undo step,
+    /// "Dowels", the diameter a named size ("dowel"). Parts that do not touch are refused with why.
+    pub fn dowels(
+        &mut self,
+        inner: &str,
+        outer: &str,
+        diameter_mm: f64,
+        length_mm: f64,
+    ) -> Result<(), String> {
+        let boxes = self.part_boxes();
+        let find = |name: &str| {
+            boxes
+                .iter()
+                .find(|b| b.name == name)
+                .ok_or_else(|| format!("There is no part called {name}."))
+        };
+        let c = contact(find(inner)?, find(outer)?)?;
+        let (into_outer, into_inner) = dowel_depths(&c, length_mm);
+        let name = free_name(&self.size_names(), "dowel");
+        let way = |sign: f64| {
+            let mut a = [0.0; 3];
+            a[c.axis] = sign * c.toward;
+            a
+        };
+        let mut steps = vec![size_param(&name, diameter_mm, "How thick the dowels are")];
+        for at in dowel_places(&c) {
+            for (part, deep, sign) in [(outer, into_outer, 1.0), (inner, into_inner, -1.0)] {
+                steps.push((
+                    "solid.cylinder",
+                    serde_json::json!({
+                        "diameter": name,
+                        "height": deep,
+                        "base": at,
+                        "axis": way(sign),
+                        "operation": "cut",
+                        "targets": [part]
+                    }),
+                ));
+            }
+        }
+        self.run_group(DOWELS_LABEL, &steps)
+    }
+
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
     /// point halfway along it, which picks it. A closed edge (a circle) starts where it ends.
     pub fn edges_of(&mut self, body: &str) -> Vec<PickedEdge> {
@@ -2183,6 +2229,44 @@ pub struct Contact {
 
 /// Two faces within this of each other touch (mm).
 const TOUCH: f64 = 0.01;
+
+/// What dowels are called, as an undo step and a panel heading.
+pub const DOWELS_LABEL: &str = "Dowels";
+
+/// Where the dowels between two touching parts go (doc 21 §21.2), each the middle of a dowel on the
+/// face they share (mm): along the long side of where they touch, centred across its thin side,
+/// 25 mm in from each end (a quarter of it when it is short), two at least and one more for each
+/// 125 mm.
+pub fn dowel_places(c: &Contact) -> Vec<[f64; 3]> {
+    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+    let span = |j: usize| c.hi[j] - c.lo[j];
+    let (long, thin) = if span(others[0]) >= span(others[1]) {
+        (others[0], others[1])
+    } else {
+        (others[1], others[0])
+    };
+    let length = span(long);
+    let inset = 25.0_f64.min(length / 4.0);
+    let usable = length - 2.0 * inset;
+    let n = ((usable / 125.0).floor() as usize + 1).max(2);
+    let step = usable / (n - 1) as f64;
+    (0..n)
+        .map(|i| {
+            let mut at = c.lo;
+            at[long] = c.lo[long] + inset + step * i as f64;
+            at[thin] = (c.lo[thin] + c.hi[thin]) / 2.0;
+            at
+        })
+        .collect()
+}
+
+/// How deep a dowel `length_mm` long goes into the part it goes into, and into the part let in
+/// (mm): half of it into the first, but no deeper than two thirds of that part, the rest into the
+/// second.
+pub fn dowel_depths(c: &Contact, length_mm: f64) -> (f64, f64) {
+    let into_outer = (length_mm / 2.0).min(c.thick * 2.0 / 3.0);
+    (into_outer, length_mm - into_outer)
+}
 
 /// Where `inner` touches `outer`, from their boxes (doc 21 §21.3): along one axis a face of each
 /// lies on the other's, and they overlap across the other two. `inner`'s face must lie within
@@ -3350,6 +3434,57 @@ mod tests {
         let parts = d.parts();
         let long = parts.iter().find(|p| p.name == shelf).expect("the shelf");
         assert!((long.size[2] - 406.0).abs() < 1e-6, "{:?}", long.size);
+    }
+
+    /// Dowels between a shelf and a side: along the 300 mm the shelf meets the side, three, 125 mm
+    /// apart and 25 mm in, centred on the shelf's thickness; each 8 mm dowel 30 mm long goes 12 mm
+    /// into the 18 mm side (two thirds of it) and 18 mm into the shelf, and the parts lose exactly
+    /// those holes. One undo step, "Dowels", sized by "dowel".
+    #[test]
+    fn dowels_are_drilled_into_both_parts_where_they_meet() {
+        let body_volume = |d: &mut Design, name: &str| -> f64 {
+            let inspected = d
+                .execute(
+                    "document.inspect",
+                    &serde_json::json!({"measure": true, "timeline": false}),
+                )
+                .expect("inspects");
+            inspected["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == name)
+                .and_then(|b| b["volume_mm3"].as_f64())
+                .unwrap_or_else(|| panic!("{name}: {inspected}"))
+        };
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        let boxes = d.part_boxes();
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        let c = contact(&boxes[1], &boxes[0]).expect("touching");
+        let places = dowel_places(&c);
+        assert_eq!(
+            places,
+            [[9.0, -125.0, 209.0], [9.0, 0.0, 209.0], [9.0, 125.0, 209.0]]
+        );
+        assert_eq!(dowel_depths(&c, 30.0), (12.0, 18.0));
+        d.dowels(&shelf, &side, 8.0, 30.0).expect("dowels");
+        let hole = |deep: f64| 3.0 * std::f64::consts::PI * 16.0 * deep;
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let v = body_volume(&mut d, &side);
+        assert!(near(v, 18.0 * 300.0 * 400.0 - hole(12.0)), "side {v}");
+        let v = body_volume(&mut d, &shelf);
+        assert!(near(v, 400.0 * 300.0 * 18.0 - hole(18.0)), "shelf {v}");
+        assert_eq!(d.undo_label(), Some(DOWELS_LABEL));
+        assert!(d
+            .sizes()
+            .iter()
+            .any(|s| s.name == "dowel" && (s.mm - 8.0).abs() < 1e-9));
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:

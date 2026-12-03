@@ -1061,6 +1061,10 @@ impl MakerApp {
                             let parts = design.part_boxes();
                             (parts.len() > 1).then(|| tools::TaskPanel::let_in(parts, system))
                         }
+                        tools::Tool::Dowels => {
+                            let parts = design.part_boxes();
+                            (parts.len() > 1).then(|| tools::TaskPanel::dowels(parts, system))
+                        }
                         tools::Tool::Space => Some(tools::TaskPanel::space(
                             design.space,
                             design.extent(),
@@ -1102,6 +1106,7 @@ impl MakerApp {
                                 tools::Tool::Material => "Saying what it's made of needs a part",
                                 tools::Tool::Bevel => "Bevelling needs a part",
                                 tools::Tool::LetIn => "A dado or a rabbet needs two parts",
+                                tools::Tool::Dowels => "Dowels need two parts",
                                 _ => "Rounding over needs a part",
                             };
                             self.notice = Some((
@@ -1842,6 +1847,7 @@ impl MakerApp {
                                 tools::Tool::Shape => corner_click(design, task, &view),
                                 tools::Tool::Solid
                                 | tools::Tool::LetIn
+                                | tools::Tool::Dowels
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
                                 | tools::Tool::Material
@@ -2108,6 +2114,12 @@ impl MakerApp {
                 outer,
                 depth_mm,
             } => design.let_in(&inner, &outer, depth_mm),
+            tools::Outcome::Dowels {
+                inner,
+                outer,
+                diameter_mm,
+                length_mm,
+            } => design.dowels(&inner, &outer, diameter_mm, length_mm),
             tools::Outcome::Circle {
                 centre,
                 diameter_mm,
