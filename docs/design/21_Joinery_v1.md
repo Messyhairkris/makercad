@@ -33,7 +33,7 @@ the project's system (D34), and every one can be changed.
 | **Rabbet** (the same at a part's edge, open on one side) | the same two commands; it is a rabbet because the let-in part meets the other at its edge | depth half the part it goes into | as a dado |
 | **Butt** (end against face, fastened) | no change to the parts; the fasteners are holes (`solid.hole`: clearance through the outer part, countersunk, pilot into the end of the other) | screws 4 mm (#8), 2.5 times the outer part long, 25 mm (1 in) from each edge and about every 125 mm (5 in) between, as dowels | a drill (`drill.hole`), a screwdriver (`join.screw`) |
 | **Dowel** | `solid.cylinder` with `operation: cut` into both parts, centred on where they touch | diameter half the thinner part (8 mm in 18 mm stock, 3/8 in in 3/4 in), 30 mm (1 1/4 in) long, 2 for a joint under 150 mm wide, then one each 100 to 150 mm | a drill and a dowel jig (`join.dowel`) |
-| **Pocket screw** | a pocket: `solid.hole` stepped (9.5 mm / 3/8 in counterbore, pilot) along a direction 15 degrees from the face of the part with the pocket | 2 pockets, 150 mm (6 in) apart at most, screw length from the stock (32 mm / 1 1/4 in for 18 to 19 mm) | a pocket-hole jig (`drill.pocket`) |
+| **Pocket screw** | a pocket: the stepped bit's two cuts (9.5 mm / 3/8 in pocket, 3.5 mm / 9/64 in pilot) as `solid.cylinder` cuts along a direction 15 degrees from the face of the part with the pocket (not `solid.hole`: see §21.5 step 3) | 2 pockets, 150 mm (6 in) apart at most, screw length from the stock (32 mm / 1 1/4 in for 18 to 19 mm) | a pocket-hole jig (`drill.pocket`) |
 | **Cam lock** (knock-down, doc 13) | the cam's housing `solid.hole` in the face of one part (15 mm, 13 mm deep, 34 mm from its edge) and the bolt's hole `solid.hole` in the end of the other (8 mm) | as the usual 15 mm cam and its bolt | a drill with a 15 mm Forstner bit |
 
 The joint menu lists all six and sorts the ones the workshop's tools can make first, saying why
@@ -85,8 +85,27 @@ from parts that touch"), as are parts that are not boxes on that face.
    part's end as the screw goes, all `solid.hole`. The usual clearance, pilot and head sizes are
    in `design::WOOD_SCREWS` (not sourced to a standard; the box's own sheet wins). A screw no
    longer than the outer part is thick, or long enough to come out of the far end, is refused. One
-   undo step, "Screws", the length a named size (`screw`) the pilots follow. *Pocket screws are
-   next.*
+   undo step, "Screws", the length a named size (`screw`) the pilots follow. *Pocket screws built
+   2026-12-02* (`docs/screens/2026-12-02-pockets.png`): "Pocket screws" in the Join group, its
+   button "Drill the pockets". The pockets go in the let-in part's lower face across its thin
+   side (a shelf's underside), at the joint's places, 15 degrees from the face, each coming out
+   at the middle of the part's end; the stepped bit is 9.5 mm (3/8 in) with a 3.5 mm (9/64 in)
+   pilot (`design::POCKET_*`). The screw starts from a jig's chart by the pocketed part's
+   thickness: 25 mm (1 in) under 14 mm, 32 mm (1 1/4 in) to 20 mm, 38 mm (1 1/2 in) to 26 mm,
+   63 mm (2 1/2 in) thicker. It goes on into the other part just over half its length, stopping
+   3 mm short of that part's far face; the pocket's floor, where the head sits, follows from
+   that. Refused, in the project's units (`design::NoPocket`): a part under 12 mm thick, a screw
+   too long for the part (its head would sit outside the pocket), or one that would hardly go
+   into the other part. Nothing is drilled in the other part. One undo step, "Pocket screws".
+   **Made with `solid.cylinder`, not `solid.hole`**: SolidCraft starts a hole's tool only a
+   little way behind its mouth (1% of the model's size, `hole_reach` in the engine's
+   `doc/src/eval.rs`), which at 15 degrees leaves a lip at the back of the pocket that a real bit
+   cuts. Measured: with `solid.hole` the 18 mm shelf lost 145.7 mm³ more per pocket than a hole
+   starting at its mouth would, and 121 mm³ less than a bit coming in from outside takes (the
+   wedge behind the mouth is 2/3·r³·cot 15° = 266.6 mm³; a 5 mm run-on takes 145.7 of it). With a cylinder started
+   far enough back to clear the face, the wedge past the mouth below the face equals the wedge
+   behind it, and each pocket takes exactly π·4.75²·(the pocket's depth) plus the pilot, to
+   1 mm³. Worth raising with SolidCraft: a hole's run-on could follow its angle to the face.
 4. **Cam lock**.
 5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;
    maker words on the timeline.

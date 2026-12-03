@@ -17,8 +17,8 @@ use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, U
 use mk_units::system::{self, System};
 
 use crate::design::{
-    contact, dowel_depths, edge_segments, joint_places, wood_screws, Contact, Edges, LetIn,
-    PartBox, PickedEdge, Plane, Pull, Side, Size, Top, WoodScrew,
+    contact, dowel_depths, edge_segments, joint_places, pockets, wood_screws, Contact, Edges,
+    LetIn, PartBox, PickedEdge, Plane, Pull, Side, Size, Top, WoodScrew,
 };
 use crate::drafting;
 use crate::hatch;
@@ -53,6 +53,8 @@ pub enum Tool {
     Dowels,
     /// Wood screws through one part into the end of another: a butt joint (doc 21).
     Screws,
+    /// Pocket screws from the underside of one part into another, as a pocket-hole jig (doc 21).
+    Pockets,
     /// A round outline on the bench top.
     Circle,
     /// An outline of straight sides through corners clicked one by one.
@@ -82,6 +84,7 @@ impl Tool {
             Tool::LetIn => "Dado or rabbet",
             Tool::Dowels => crate::design::DOWELS_LABEL,
             Tool::Screws => crate::design::SCREWS_LABEL,
+            Tool::Pockets => crate::design::POCKETS_LABEL,
             Tool::Circle => crate::design::CIRCLE_LABEL,
             Tool::Shape => crate::design::SHAPE_LABEL,
             Tool::Intent => "What it is for",
@@ -108,6 +111,7 @@ impl Tool {
             Tool::LetIn => "Let it in",
             Tool::Dowels => "Add the dowels",
             Tool::Screws => "Screw it together",
+            Tool::Pockets => "Drill the pockets",
             Tool::Intent => "Keep it",
             Tool::Material => "Make it of this",
             Tool::Space => "Keep it",
@@ -155,6 +159,11 @@ impl Tool {
                 "Join two parts that touch with wood screws, as a butt joint: through one, \
                  countersunk for the head, into the end of the other, with a pilot hole for \
                  each. Pick the two parts, the screw and how long."
+            }
+            Tool::Pockets => {
+                "Join two parts with pocket screws, as a pocket-hole jig would: angled pockets \
+                 drilled into the underside of one part, each screw driven out of its end into \
+                 the other. Nothing shows on the other part's far face."
             }
             Tool::Circle => {
                 "Drag on the grid from the middle outward to draw a circle (it snaps to the \
@@ -232,6 +241,12 @@ pub enum Outcome {
         inner: String,
         outer: String,
         screw: WoodScrew,
+        length_mm: f64,
+    },
+    /// Pocket screws this long (mm) from pockets in `inner` into `outer`.
+    Pockets {
+        inner: String,
+        outer: String,
         length_mm: f64,
     },
     /// Draw a circle this wide (mm), centred on `centre` (mm) on the bench top.
@@ -466,6 +481,38 @@ fn in_64ths(mm: f64) -> String {
     format!("{n}/{d}\"")
 }
 
+/// What a pocket screws panel says without two parts that touch.
+const NOTHING_TO_POCKET: &str =
+    "Pocket screws need two parts that touch: make a second part against the first.";
+
+/// How thick the part let in is where it meets the other: the thin side of where they touch (mm).
+fn across(c: &Contact) -> f64 {
+    [(c.axis + 1) % 3, (c.axis + 2) % 3]
+        .iter()
+        .map(|&j| c.hi[j] - c.lo[j])
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The pocket screw a joint starts with (doc 21 §21.2), by how thick the part with the pockets
+/// is, as a jig's chart has it: 25 mm (1 in) under 14 mm, 32 mm (1 1/4 in) to 20 mm, 38 mm
+/// (1 1/2 in) to 26 mm, 63 mm (2 1/2 in) for thicker.
+pub fn pocket_default(c: &Contact, system: System) -> f64 {
+    let t = across(c);
+    let i = if t < 14.0 {
+        0
+    } else if t <= 20.0 + 0.01 {
+        1
+    } else if t <= 26.0 + 0.01 {
+        2
+    } else {
+        3
+    };
+    match system {
+        System::Metric => [25.0, 32.0, 38.0, 63.0][i],
+        System::Imperial => [25.4, 31.75, 38.1, 63.5][i],
+    }
+}
+
 /// The depth a dado or a rabbet starts with (doc 21 §21.2): a third of the part it goes into for
 /// a dado, half for a rabbet, rounded down to 0.5 mm or a sixteenth of an inch.
 pub fn let_in_default(c: &Contact, system: System) -> f64 {
@@ -669,9 +716,30 @@ impl TaskPanel {
         panel
     }
 
-    /// Whether the panel joins two parts ("Dado or rabbet", "Dowels", "Screws").
+    /// "Pocket screws" among `parts`: the first two that touch the right way round, with the
+    /// screw a jig's chart gives for that thickness.
+    pub fn pockets(parts: Vec<PartBox>, system: System) -> Self {
+        let mut panel = Self::let_in(parts, system);
+        panel.tool = Tool::Pockets;
+        if panel.parts.len() > 1 {
+            panel.rows = vec![Row {
+                name: "length".into(),
+                label: "How long each pocket screw is".into(),
+                text: String::new(),
+                was_mm: 0.0,
+            }];
+            panel.choose(panel.pair);
+        }
+        panel
+    }
+
+    /// Whether the panel joins two parts ("Dado or rabbet", "Dowels", "Screws", "Pocket
+    /// screws").
     pub fn joins(&self) -> bool {
-        matches!(self.tool, Tool::LetIn | Tool::Dowels | Tool::Screws)
+        matches!(
+            self.tool,
+            Tool::LetIn | Tool::Dowels | Tool::Screws | Tool::Pockets
+        )
     }
 
     /// Chooses the part let in and the part it goes into, and starts the sizes again from what
@@ -699,6 +767,7 @@ impl TaskPanel {
                 set(length, l);
             }
             (Tool::Screws, [length]) => set(length, screw_length),
+            (Tool::Pockets, [length]) => set(length, pocket_default(&c, system)),
             _ => {}
         }
         if self.tool == Tool::Screws {
@@ -914,6 +983,7 @@ impl TaskPanel {
         let (first, second) = match self.tool {
             Tool::Dowels => ("The end of", "Meets"),
             Tool::Screws => ("Into the end of", "Through"),
+            Tool::Pockets => ("Pockets in", "Screwed into"),
             _ => ("Let in", "Goes into"),
         };
         for (label, which, salt) in [(first, 0, "let-in-inner"), (second, 1, "let-in-outer")] {
@@ -933,7 +1003,7 @@ impl TaskPanel {
             self.choose(pair);
         }
         let said = match self.contact() {
-            Some(Ok(c)) if matches!(self.tool, Tool::Dowels | Tool::Screws) => {
+            Some(Ok(c)) if matches!(self.tool, Tool::Dowels | Tool::Screws | Tool::Pockets) => {
                 let places = joint_places(&c);
                 let apart = places
                     .windows(2)
@@ -946,7 +1016,12 @@ impl TaskPanel {
                     })
                     .unwrap_or_default();
                 let (inner, outer) = (&names[self.pair.0], &names[self.pair.1]);
-                if self.tool == Tool::Screws {
+                if self.tool == Tool::Pockets {
+                    format!(
+                        "{} pockets in {inner}, screwed into {outer}{apart}.",
+                        places.len()
+                    )
+                } else if self.tool == Tool::Screws {
                     format!(
                         "{} screws through {outer} into {inner}{apart}.",
                         places.len()
@@ -1191,6 +1266,7 @@ impl TaskPanel {
             | Tool::LetIn
             | Tool::Dowels
             | Tool::Screws
+            | Tool::Pockets
             | Tool::Shape
             | Tool::Intent
             | Tool::Material => Self::with_rows(tool, system, &[]),
@@ -1445,6 +1521,19 @@ impl TaskPanel {
                 None => Err(NOTHING_TO_SCREW.into()),
             },
             (Tool::Screws, _) => Err(NOTHING_TO_SCREW.into()),
+            (Tool::Pockets, [length]) => match self.contact() {
+                Some(Ok(c)) => match pockets(&c, *length) {
+                    Ok(_) => Ok(Outcome::Pockets {
+                        inner: self.parts[self.pair.0].name.clone(),
+                        outer: self.parts[self.pair.1].name.clone(),
+                        length_mm: *length,
+                    }),
+                    Err(no) => Err(no.say(|mm| system::show(mm, self.system))),
+                },
+                Some(Err(why)) => Err(why),
+                None => Err(NOTHING_TO_POCKET.into()),
+            },
+            (Tool::Pockets, _) => Err(NOTHING_TO_POCKET.into()),
             _ => Err("The panel lost a box. Close it and open it again.".into()),
         }
     }
@@ -1647,6 +1736,7 @@ impl TaskPanel {
                 Tool::LetIn => NOTHING_TO_LET_IN,
                 Tool::Dowels => NOTHING_TO_DOWEL,
                 Tool::Screws => NOTHING_TO_SCREW,
+                Tool::Pockets => NOTHING_TO_POCKET,
                 Tool::Material => NOTHING_TO_MAKE_OF,
                 _ => "There are no sizes to change yet: draw the outline first.",
             };
@@ -2108,6 +2198,32 @@ pub fn paint_preview(
             drafting::leader(painter, p, tip, &note, &mut placed);
         }
     }
+    // Pocket screws: each from its pocket's mouth on the underside, out of the end and on into
+    // the other part, and their length on a leader.
+    if let (Tool::Pockets, Ok(Outcome::Pockets { length_mm, .. }), Some(Ok(c))) =
+        (panel.tool, panel.outcome(), panel.contact())
+    {
+        if let Ok(pk) = pockets(&c, length_mm) {
+            let heavy = Stroke::new(theme::line::STRUCTURE, p.ink);
+            let at = |m: &[f64; 3], by: f64| {
+                to_screen((
+                    m[0] + pk.way[0] * by,
+                    m[1] + pk.way[1] * by,
+                    m[2] + pk.way[2] * by,
+                ))
+            };
+            for m in &pk.mouths {
+                if let (Some(mouth), Some(tip)) = (at(m, 0.0), at(m, pk.reach + pk.into_outer)) {
+                    painter.line_segment([mouth, tip], heavy);
+                    painter.circle_filled(mouth, 3.0, p.ink);
+                }
+            }
+            if let Some(tip) = pk.mouths.last().and_then(|m| at(m, 0.0)) {
+                let note = format!("{} pocket screws, {}", pk.mouths.len(), size(length_mm));
+                drafting::leader(painter, p, tip, &note, &mut placed);
+            }
+        }
+    }
     let treated = match panel.outcome() {
         Ok(Outcome::Round {
             edges,
@@ -2304,6 +2420,57 @@ mod tests {
 
         let one = TaskPanel::screws(vec![side], System::Metric);
         assert_eq!(one.outcome(), Err(NOTHING_TO_SCREW.to_string()));
+    }
+
+    #[test]
+    fn a_pocket_screws_panel_starts_from_the_jigs_chart() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::pockets(vec![side.clone(), shelf], System::Metric);
+        assert_eq!(panel.tool, Tool::Pockets);
+        assert_eq!(
+            panel.pair,
+            (1, 0),
+            "pockets in the shelf, screwed into the side"
+        );
+        assert_eq!(
+            texts(&panel),
+            ["32 mm"],
+            "18 mm stock takes 32 mm pocket screws"
+        );
+        assert_eq!(
+            panel.outcome(),
+            Ok(Outcome::Pockets {
+                inner: "Shelf".into(),
+                outer: "Side".into(),
+                length_mm: 32.0
+            })
+        );
+        panel.rows[0].text = "63 mm".into();
+        let long = panel.outcome().unwrap_err();
+        assert!(long.contains("too long for a part 18 mm thick"), "{long}");
+
+        let inch_side = b("Side", [-9.525, -150.0, 0.0], [9.525, 150.0, 400.0]);
+        let inch_shelf = b("Shelf", [9.525, -150.0, 200.0], [409.525, 150.0, 219.05]);
+        let inches = TaskPanel::pockets(vec![inch_side, inch_shelf], System::Imperial);
+        assert_eq!(
+            texts(&inches),
+            ["1 1/4\""],
+            "3/4 in stock takes 1 1/4 in screws"
+        );
+
+        let thin = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 210.0]);
+        let thin = TaskPanel::pockets(vec![side.clone(), thin], System::Metric);
+        let why = thin.outcome().unwrap_err();
+        assert!(why.contains("at least 12 mm thick"), "{why}");
+
+        let one = TaskPanel::pockets(vec![side], System::Metric);
+        assert_eq!(one.outcome(), Err(NOTHING_TO_POCKET.to_string()));
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

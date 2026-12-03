@@ -546,6 +546,14 @@ pub fn all(examples: &[(&'static str, &'static str)]) -> Vec<Command> {
             "Make",
             Act::OpenTool(crate::tools::Tool::Screws),
         )),
+        on_design(cmd(
+            "join.pocket",
+            "Pocket screws",
+            "Pocket joint",
+            "pocket jig angled screw face frame joint joinery",
+            "Make",
+            Act::OpenTool(crate::tools::Tool::Pockets),
+        )),
         later(
             "make.cut",
             "Cut away",
@@ -949,6 +957,10 @@ mod tests {
             ("sancho", "Show or hide Sancho"),
             ("bracket", "Sheet Metal Bracket"),
             ("stock", "Stock & Cut"),
+            // The joints (doc 21), each by its own word; "hole for a screw" stays a drilled hole.
+            ("dowel", "Dowels"),
+            ("butt joint", "Screws"),
+            ("pocket screw", "Pocket screws"),
         ] {
             assert_eq!(first(query), expected, "{query:?}");
         }

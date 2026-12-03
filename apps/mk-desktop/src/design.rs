@@ -1154,6 +1154,62 @@ impl Design {
         self.run_group(SCREWS_LABEL, &steps)
     }
 
+    /// Pocket screws `length_mm` long from the part `inner` into the part `outer` it touches (doc
+    /// 21 §21.2), as a pocket-hole jig drills them: at each of [`pockets`]' mouths the stepped
+    /// bit's two cuts up into `inner` at the jig's angle (`solid.cylinder`, cut), the pocket the
+    /// head sits in and the pilot on through `inner`'s end. The pocket starts far enough back that
+    /// it clears the face, as the bit comes in from outside: `solid.hole` runs a hole's tool on
+    /// only a little way behind its mouth (1% of the model's size), which on a hole this steep
+    /// leaves a lip at the back of the pocket that a bit would cut. Nothing is drilled into
+    /// `outer`: pocket screws cut their own way. One undo step, "Pocket screws". Refused, with
+    /// why, as [`pockets`] refuses, or when the parts do not touch.
+    pub fn pocket_screws(
+        &mut self,
+        inner: &str,
+        outer: &str,
+        length_mm: f64,
+    ) -> Result<(), String> {
+        let boxes = self.part_boxes();
+        let find = |name: &str| {
+            boxes
+                .iter()
+                .find(|b| b.name == name)
+                .ok_or_else(|| format!("There is no part called {name}."))
+        };
+        let c = contact(find(inner)?, find(outer)?)?;
+        let p = pockets(&c, length_mm).map_err(|no| {
+            no.say(|mm| mk_units::system::show(mm, mk_units::system::System::Metric))
+        })?;
+        // Behind the mouth, the pocket's back edge clears the face after r / tan(angle).
+        let back = POCKET_BORE / 2.0 / POCKET_ANGLE_DEG.to_radians().tan() + 1.0;
+        let along = |from: &[f64; 3], by: f64| -> [f64; 3] {
+            std::array::from_fn(|k| from[k] + p.way[k] * by)
+        };
+        let cut = |base: [f64; 3], diameter: f64, height: f64| {
+            (
+                "solid.cylinder",
+                serde_json::json!({
+                    "diameter": diameter,
+                    "height": height,
+                    "base": base,
+                    "axis": p.way,
+                    "operation": "cut",
+                    "targets": [inner]
+                }),
+            )
+        };
+        let mut steps = Vec::new();
+        for mouth in &p.mouths {
+            steps.push(cut(along(mouth, -back), POCKET_BORE, back + p.bore));
+            steps.push(cut(
+                along(mouth, p.bore),
+                POCKET_PILOT,
+                p.reach - p.bore + 1.0,
+            ));
+        }
+        self.run_group(POCKETS_LABEL, &steps)
+    }
+
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
     /// point halfway along it, which picks it. A closed edge (a circle) starts where it ends.
     pub fn edges_of(&mut self, body: &str) -> Vec<PickedEdge> {
@@ -2415,6 +2471,124 @@ pub fn joint_places(c: &Contact) -> Vec<[f64; 3]> {
 pub fn dowel_depths(c: &Contact, length_mm: f64) -> (f64, f64) {
     let into_outer = (length_mm / 2.0).min(c.thick * 2.0 / 3.0);
     (into_outer, length_mm - into_outer)
+}
+
+/// What pocket screws are called, as an undo step and a panel heading.
+pub const POCKETS_LABEL: &str = "Pocket screws";
+
+/// A pocket-hole jig (doc 21 §21.2): how steep its pockets are from the face (degrees), and its
+/// stepped bit, the pocket the screw's head sits in and the pilot ahead of it (mm; 3/8 in and
+/// 9/64 in). The usual jig's, not sourced to a standard.
+pub const POCKET_ANGLE_DEG: f64 = 15.0;
+pub const POCKET_BORE: f64 = 9.5;
+pub const POCKET_PILOT: f64 = 3.5;
+
+/// Where pocket screws go between two touching parts, as a jig drills them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pockets {
+    /// Each pocket's middle where it opens on the let-in part's lower face across its thin side
+    /// (mm), at [`joint_places`].
+    pub mouths: Vec<[f64; 3]>,
+    /// The way each is drilled and each screw goes: toward the other part, rising from the face
+    /// at [`POCKET_ANGLE_DEG`] (a unit vector).
+    pub way: [f64; 3],
+    /// From the mouth to where the screw leaves the let-in part's end, at the middle of its
+    /// thickness (mm, along `way`).
+    pub reach: f64,
+    /// How deep the pocket goes before its floor, where the head sits (mm, along `way`).
+    pub bore: f64,
+    /// How far each screw goes on into the other part (mm, along `way`): just over half of it,
+    /// stopping 3 mm short of coming out of that part's far face.
+    pub into_outer: f64,
+}
+
+/// Why pocket screws do not fit (doc 21 §21.2), with the sizes that say so (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoPocket {
+    /// The part with the pockets is thinner than a pocket needs (12 mm).
+    TooThin { thick: f64 },
+    /// The screw would hardly go into the other part, which is this thick.
+    TooShort { length: f64, other: f64 },
+    /// The screw is too long for the part with the pockets: its head would sit outside.
+    TooLong { length: f64, thick: f64 },
+}
+
+impl NoPocket {
+    /// What to tell the maker, each size as `show` writes it (the project's system).
+    pub fn say(&self, show: impl Fn(f64) -> String) -> String {
+        match *self {
+            NoPocket::TooThin { thick } => format!(
+                "A pocket needs a part at least {} thick to be drilled into; this one is {}.",
+                show(12.0),
+                show(thick)
+            ),
+            NoPocket::TooShort { length, other } => format!(
+                "A pocket screw {} long would hardly go into the other part, {} thick.",
+                show(length),
+                show(other)
+            ),
+            NoPocket::TooLong { length, thick } => format!(
+                "A pocket screw {} long is too long for a part {} thick: its head would sit \
+                 outside the pocket.",
+                show(length),
+                show(thick)
+            ),
+        }
+    }
+}
+
+/// The pockets for screws `length_mm` long where the let-in part meets the other (doc 21 §21.2):
+/// from the let-in part's lower face across its thin side, at the jig's angle, each coming out at
+/// the middle of its end. Refused when the part is too thin to take a pocket (under 12 mm), or
+/// the screw is too long or too short for it.
+pub fn pockets(c: &Contact, length_mm: f64) -> Result<Pockets, NoPocket> {
+    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+    let span = |j: usize| c.hi[j] - c.lo[j];
+    let thin = if span(others[0]) >= span(others[1]) {
+        others[1]
+    } else {
+        others[0]
+    };
+    let thick = span(thin);
+    if thick < 12.0 - TOUCH {
+        return Err(NoPocket::TooThin { thick });
+    }
+    let (sin, cos) = POCKET_ANGLE_DEG.to_radians().sin_cos();
+    let reach = thick / 2.0 / sin;
+    let into_outer = (length_mm * 0.55).min((c.thick - 3.0) / cos);
+    if into_outer < 6.0 {
+        return Err(NoPocket::TooShort {
+            length: length_mm,
+            other: c.thick,
+        });
+    }
+    let bore = reach - (length_mm - into_outer);
+    if bore < POCKET_BORE / 2.0 {
+        return Err(NoPocket::TooLong {
+            length: length_mm,
+            thick,
+        });
+    }
+    let mut way = [0.0; 3];
+    way[c.axis] = c.toward * cos;
+    way[thin] = sin;
+    let mouths = joint_places(c)
+        .into_iter()
+        .map(|at| {
+            let mut m = at;
+            for (k, w) in way.iter().enumerate() {
+                m[k] -= w * reach;
+            }
+            m
+        })
+        .collect();
+    Ok(Pockets {
+        mouths,
+        way,
+        reach,
+        bore,
+        into_outer,
+    })
 }
 
 /// Where `inner` touches `outer`, from their boxes (doc 21 §21.3): along one axis a face of each
@@ -3690,6 +3864,71 @@ mod tests {
             wood_screws(mk_units::system::System::Imperial)[1].name,
             "#8"
         );
+    }
+
+    /// Three pocket screws 32 mm long from under an 18 mm shelf into the side: each pocket opens
+    /// on the shelf's underside 9 / tan 15° = 33.6 mm back from its end and comes out at the
+    /// middle of the end; the screw goes 15 / cos 15° on into the side, 3 mm short of its far
+    /// face. The side is not drilled. The shelf loses, for each, the 9.5 mm pocket to its floor
+    /// (the wedge of it past the mouth below the underside is the wedge behind the mouth that the
+    /// bit takes, 2/3 r³ cot 15° each, so they cancel) and the 3.5 mm pilot from the floor to the
+    /// end. One undo step, "Pocket screws".
+    #[test]
+    fn pocket_screws_go_up_through_the_shelf_and_out_of_its_end() {
+        let body_volume = |d: &mut Design, name: &str| -> f64 {
+            let inspected = d
+                .execute(
+                    "document.inspect",
+                    &serde_json::json!({"measure": true, "timeline": false}),
+                )
+                .expect("inspects");
+            inspected["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == name)
+                .and_then(|b| b["volume_mm3"].as_f64())
+                .unwrap_or_else(|| panic!("{name}: {inspected}"))
+        };
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        let boxes = d.part_boxes();
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        let c = contact(&boxes[1], &boxes[0]).expect("touching");
+        let p = pockets(&c, 32.0).expect("pockets");
+        let (sin, cos) = POCKET_ANGLE_DEG.to_radians().sin_cos();
+        assert_eq!(p.mouths.len(), 3);
+        let m = p.mouths[1];
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(
+            close(m[2], 200.0) && close(m[0], 9.0 + 9.0 * cos / sin) && close(m[1], 0.0),
+            "{m:?}"
+        );
+        let out: Vec<f64> = (0..3).map(|k| m[k] + p.way[k] * p.reach).collect();
+        assert!(close(out[0], 9.0) && close(out[2], 209.0), "{out:?}");
+        assert!(close(p.into_outer, 15.0 / cos), "{}", p.into_outer);
+        assert_eq!(
+            pockets(&c, 63.0),
+            Err(NoPocket::TooLong {
+                length: 63.0,
+                thick: 18.0
+            })
+        );
+        d.pocket_screws(&shelf, &side, 32.0).expect("pocket screws");
+        let v = body_volume(&mut d, &side);
+        assert!((v - 18.0 * 300.0 * 400.0).abs() < 1.0, "side drilled: {v}");
+        let pi = std::f64::consts::PI;
+        let (r, pilot) = (POCKET_BORE / 2.0, POCKET_PILOT / 2.0);
+        let each = pi * r * r * p.bore + pi * pilot * pilot * (p.reach - p.bore);
+        let v = body_volume(&mut d, &shelf);
+        let want = 400.0 * 300.0 * 18.0 - 3.0 * each;
+        assert!((v - want).abs() < 1.0, "shelf {v}, worked out {want}");
+        assert_eq!(d.undo_label(), Some(POCKETS_LABEL));
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:
