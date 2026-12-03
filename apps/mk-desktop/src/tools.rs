@@ -573,6 +573,37 @@ fn and_list(words: &[String]) -> String {
 /// dowel jig: not in My workshop yet."). Nothing for a tool that is not a joint, or when the
 /// workshop lists no tools at all.
 pub fn joint_tools(tool: Tool, workshop: &[(String, String)]) -> Option<String> {
+    joint_fit(tool, workshop).map(|(_, say)| say)
+}
+
+/// The joints, in the Join group's order: doc 21 §21.2's six, a dado and a rabbet being one
+/// command (the parts say which).
+pub const JOINTS: [Tool; 5] = [
+    Tool::LetIn,
+    Tool::Dowels,
+    Tool::Screws,
+    Tool::Pockets,
+    Tool::Cams,
+];
+
+/// The joint menu (doc 21 §21.2, doc 06 §6.2): every joint, the ones `workshop`'s tools make
+/// first, each with what [`joint_tools`] says about it; the Join group's order otherwise. A joint
+/// the tools cannot make stays listed, last, with what it needs. With no tools listed, the Join
+/// group's order and nothing said.
+pub fn joint_menu(workshop: &[(String, String)]) -> Vec<(Tool, Option<String>)> {
+    let mut menu: Vec<_> = JOINTS
+        .iter()
+        .map(|&t| (t, joint_fit(t, workshop)))
+        .collect();
+    menu.sort_by_key(|(_, fit)| !fit.as_ref().is_some_and(|(can, _)| *can));
+    menu.into_iter()
+        .map(|(t, fit)| (t, fit.map(|(_, say)| say)))
+        .collect()
+}
+
+/// Whether `workshop` has everything one of a joint's ways takes, and what to say about it
+/// ([`joint_tools`]).
+fn joint_fit(tool: Tool, workshop: &[(String, String)]) -> Option<(bool, String)> {
     if workshop.is_empty() {
         return None;
     }
@@ -589,11 +620,17 @@ pub fn joint_tools(tool: Tool, workshop: &[(String, String)]) -> Option<String> 
         for (cap, called) in way.iter() {
             match supplier(cap) {
                 Some((kind, label)) => {
-                    let name = if label.trim().is_empty() {
-                        mk_inventory::taxonomy::tool(kind)
-                            .map_or_else(|| kind.replace('_', " "), |t| t.name.to_lowercase())
-                    } else {
-                        label.trim().to_string()
+                    // My workshop keeps a tool given no name of its own under its kind's
+                    // ("Router"): said mid-sentence, that is "router".
+                    let kind_name = mk_inventory::taxonomy::tool(kind).map(|t| t.name);
+                    let name = match label.trim() {
+                        "" => {
+                            kind_name.map_or_else(|| kind.replace('_', " "), |n| n.to_lowercase())
+                        }
+                        own if kind_name.is_some_and(|n| n.eq_ignore_ascii_case(own)) => {
+                            own.to_lowercase()
+                        }
+                        own => own.to_string(),
                     };
                     if !with.contains(&name) {
                         with.push(name);
@@ -603,13 +640,18 @@ pub fn joint_tools(tool: Tool, workshop: &[(String, String)]) -> Option<String> 
             }
         }
         if needs.is_empty() {
-            return Some(format!("With your {}.", and_list(&with)));
+            return Some((true, format!("With your {}.", and_list(&with))));
         }
         if least.as_ref().is_none_or(|l| needs.len() < l.len()) {
             least = Some(needs);
         }
     }
-    least.map(|needs| format!("Needs {}: not in My workshop yet.", and_list(&needs)))
+    least.map(|needs| {
+        (
+            false,
+            format!("Needs {}: not in My workshop yet.", and_list(&needs)),
+        )
+    })
 }
 
 /// What a cam locks panel says without two parts that touch.
@@ -2764,6 +2806,11 @@ mod tests {
             Some("With your router.".into())
         );
         assert_eq!(
+            joint_tools(Tool::Screws, &shop(&[("drill_driver", "Drill driver")])),
+            Some("With your drill driver.".into()),
+            "My workshop keeps an unnamed tool under its kind's name"
+        );
+        assert_eq!(
             joint_tools(Tool::LetIn, &shop(&[("hand_saw", ""), ("chisels", "")])),
             Some("With your hand saw and chisels.".into()),
             "no router: sawn and chiselled out"
@@ -2786,6 +2833,32 @@ mod tests {
         );
         assert_eq!(joint_tools(Tool::Cams, &[]), None, "no workshop yet");
         assert_eq!(joint_tools(Tool::Round, &shop(&[("router", "")])), None);
+
+        // The joint menu: what the tools make first, in the Join group's order; the rest after.
+        let menu = joint_menu(&shop(&[("drill_driver", ""), ("pocket_hole_jig", "")]));
+        let order: Vec<Tool> = menu.iter().map(|(t, _)| *t).collect();
+        assert_eq!(
+            order,
+            [
+                Tool::Screws,
+                Tool::Pockets,
+                Tool::Cams,
+                Tool::LetIn,
+                Tool::Dowels
+            ]
+        );
+        assert_eq!(menu[0].1.as_deref(), Some("With your drill driver."));
+        assert_eq!(
+            menu[4].1.as_deref(),
+            Some("Needs a dowel jig: not in My workshop yet.")
+        );
+        let menu = joint_menu(&[]);
+        assert_eq!(
+            menu.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+            JOINTS,
+            "no workshop: the group's order"
+        );
+        assert!(menu.iter().all(|(_, say)| say.is_none()));
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

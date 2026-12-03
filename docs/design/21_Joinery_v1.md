@@ -152,8 +152,17 @@ from parts that touch"), as are parts that are not boxes on that face.
    work. *What the workshop makes each joint with built 2026-12-02*: each joint's panel says, by
    the taxonomy's capabilities and the maker's own names for the tools, "With your router.",
    "With your hand saw and chisels." (no router), or "Needs a dowel jig: not in My workshop
-   yet."; nothing when the workshop lists no tools (`tools::joint_tools`). The menu that sorts
-   the joints by it is still to come (the joints are five buttons on the ribbon for now).
+   yet."; nothing when the workshop lists no tools (`tools::joint_tools`). *The joint menu built
+   2026-12-03* (`docs/screens/2026-12-03-joint-menu.png`): each ribbon group's name opens its
+   menu, as Fusion's do (each tool with its icon, name and key); the Join group's lists the
+   five joint commands with the ones My workshop's tools make first, each saying with which,
+   and the rest after in the group's order, each saying what it still needs
+   (`tools::joint_menu`, read from My workshop only while the menu is open). The ribbon's
+   buttons keep their places, so nothing moves under the hand. *Maker words on the timeline
+   built 2026-12-03*: a joint's holes say what each is ("a hole for a dowel", "a pocket for a
+   screw", "a cam's housing") with the joint's own icon, known by the names the joint gives its
+   steps (`design::JOINT_STEPS`), and a dado's or rabbet's cut says "cut where another part goes
+   in". Still to come: the instructions as the Build environment's steps (P5).
 
 **For the Crew**: the starting values in §21.2 as one table-driven function (two parts' sizes and a
 joint kind in; the joint's sizes and each part's change out, in the project's system), with hidden

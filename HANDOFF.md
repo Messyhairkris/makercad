@@ -49,8 +49,10 @@ Kris's to design. So the roadmap (doc 14) leads again:
    The joints' hardware is on Stock & Cut's shopping list, counted from the design's own step
    names (`Design::hardware`), and each joint's instructions, with every measurement, are on
    the Stock & Cut page and the printed cut list ("How it goes together", `Design::joints`,
-   saved as `project/joints.json`). Next (doc 21 §21.5 step 5): a joint menu sorted by the
-   workshop's tools, hardware kept in My workshop (doc 20 §20.6's "Hardware" form), and the
+   saved as `project/joints.json`). The Join group's name opens the joint menu, the joints My
+   workshop's tools make first (`tools::joint_menu`; every ribbon group's name opens its menu),
+   and the timeline says what each joint's hole is. Next: hardware kept in My workshop (doc 20
+   §20.6's "Hardware" form, so the shopping list takes off what you have), and the
    instructions as the Build environment's steps (P5).
 2. The rest of P3: a sheet's offcuts, the 60-part dresser meter timed (< 300 ms on the reference PC),
    manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
@@ -67,7 +69,7 @@ done alongside by the Crew: see below.
 |---|---|---|
 | The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 254 desktop tests |
 | Modelling: outline, circle, shape, make it solid, sizes, hole, round over, bevel, draw on a side | `design.rs` (engine calls), `tools.rs` (task panels) | Works; each is one undo step, every size a named size |
-| Joinery v1 (doc 21): dado or rabbet, dowels, butt screws, pocket screws, cam locks | `design.rs` (`contact`, `joint_places`, `let_in`, `dowels`, `screws`, `WOOD_SCREWS`, `pockets`, `pocket_screws`, `cams`, `cam_locks`), `tools.rs` (`TaskPanel::let_in`, `dowels`, `screws`, `pockets`, `cams`) | Works between two box parts that touch; picked by name or by clicking them. `--shelf` builds a side and a shelf to try them on (`--tool dado|dowels|screws|pockets|cams`). Angled holes use `solid.cylinder`, not `solid.hole` (doc 21 §21.5 step 3). Hardware lines and picking by click are next |
+| Joinery v1 (doc 21): dado or rabbet, dowels, butt screws, pocket screws, cam locks | `design.rs` (`contact`, `joint_places`, `let_in`, `dowels`, `screws`, `WOOD_SCREWS`, `pockets`, `pocket_screws`, `cams`, `cam_locks`), `tools.rs` (`TaskPanel::let_in`, `dowels`, `screws`, `pockets`, `cams`) | Works between two box parts that touch; picked by name or by clicking them. `--shelf` builds a side and a shelf to try them on (`--tool dado|dowels|screws|pockets|cams`). Angled holes use `solid.cylinder`, not `solid.hole` (doc 21 §21.5 step 3). Parts picked by click; the joint menu sorted by My workshop's tools; hardware and instructions on Stock & Cut and the cut list |
 | Timeline (roll back), browser, marking menus (face, edge, corner, space) | `shell.rs`, `design.rs` | Works |
 | Drawn dimensions, hatching, halos, ink-only icons | `drafting.rs`, `hatch.rs`, `icons.rs` | Works (doc 19 S3.10, S3.13, S3.14) |
 | Where it goes (the space a design must fit) | `space.rs` | Works |

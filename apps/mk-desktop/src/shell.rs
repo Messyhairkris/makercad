@@ -43,25 +43,45 @@ pub const DESIGN_RIBBON: &[(&str, &[Tool])] = &[
     ("Sketch", &[Tool::Outline, Tool::Circle, Tool::Shape]),
     ("Create", &[Tool::Solid, Tool::Hole]),
     ("Modify", &[Tool::Round, Tool::Bevel, Tool::Sizes]),
-    (
-        "Join",
-        &[
-            Tool::LetIn,
-            Tool::Dowels,
-            Tool::Screws,
-            Tool::Pockets,
-            Tool::Cams,
-        ],
-    ),
+    ("Join", &crate::tools::JOINTS),
     ("Choose", &[Tool::Material, Tool::Space]),
 ];
 
+/// The group whose menu sorts its tools by My workshop's ([`crate::tools::joint_menu`]).
+const JOIN_GROUP: &str = "Join";
+
 /// What the ribbon shows about the design.
-pub struct RibbonModel {
+pub struct RibbonModel<'a> {
     /// The tool whose panel is open: shown pressed.
     pub open: Option<Tool>,
     /// Whether there is a part (a hole, a round-over and a material need one).
     pub has_part: bool,
+    /// The joint menu, worked out only when the Join group's menu is open (it reads My
+    /// workshop): [`crate::tools::joint_menu`].
+    pub joints: &'a dyn Fn() -> Vec<(Tool, Option<String>)>,
+    /// A group whose menu to open now, by its name in any case (`--menu join`, for screenshots).
+    pub open_menu: Option<String>,
+}
+
+/// Whether `tool` works on a part, so is dimmed while there is none.
+fn needs_part(tool: Tool) -> bool {
+    matches!(
+        tool,
+        Tool::Hole
+            | Tool::Round
+            | Tool::Bevel
+            | Tool::LetIn
+            | Tool::Dowels
+            | Tool::Screws
+            | Tool::Pockets
+            | Tool::Cams
+            | Tool::Material
+    )
+}
+
+/// What a dimmed tool says on hover.
+fn needs_part_tip(name: &str, key: &str) -> String {
+    format!("{name}{key}: it needs a part; draw the outline and make it solid first")
 }
 
 /// What the shell's pieces draw with: the look's colours and the icons.
@@ -436,11 +456,12 @@ fn search_box(ui: &mut Ui, kit: &mut Kit<'_>) -> Response {
 /// the same command search lists, with its name and its key on hover, so a click, a search and
 /// a key all run it (S6.1). The tool whose panel is open is shown pressed (a chip behind it:
 /// S3.10, never a colour); one that needs a part while there is none is dimmed, and says why.
+/// Each group's name opens its menu ([`group_menu`]).
 pub fn ribbon(
     ui: &mut Ui,
     kit: &mut Kit<'_>,
     commands: &[Command],
-    m: &RibbonModel,
+    m: &RibbonModel<'_>,
 ) -> Option<Act> {
     let mut act = None;
     ui.horizontal(|ui| {
@@ -457,19 +478,7 @@ pub fn ribbon(
                         let Some(c) = commands.iter().find(|c| c.act == wanted) else {
                             continue;
                         };
-                        let dim = !m.has_part
-                            && matches!(
-                                tool,
-                                Tool::Hole
-                                    | Tool::Round
-                                    | Tool::Bevel
-                                    | Tool::LetIn
-                                    | Tool::Dowels
-                                    | Tool::Screws
-                                    | Tool::Pockets
-                                    | Tool::Cams
-                                    | Tool::Material
-                            );
+                        let dim = !m.has_part && needs_part(*tool);
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(36.0, 30.0), Sense::click());
                         if m.open == Some(*tool) || response.hovered() {
@@ -487,7 +496,7 @@ pub fn ribbon(
                             format!(" ({})", c.key)
                         };
                         let tip = if dim {
-                            format!("{}{key}: it needs a part; draw the outline and make it solid first", c.name)
+                            needs_part_tip(c.name, &key)
                         } else {
                             format!("{}{key}", c.name)
                         };
@@ -496,14 +505,117 @@ pub fn ribbon(
                         }
                     }
                 });
-                ui.label(
-                    RichText::new(group.to_uppercase())
-                        .size(11.0)
-                        .color(kit.p.muted),
-                );
+                if let Some(a) = group_menu(ui, kit, commands, m, group, tools) {
+                    act = Some(a);
+                }
             });
         }
     });
+    act
+}
+
+/// A ribbon group's name, which opens the group's menu, as Fusion's do: each of its tools with
+/// its icon, its name and its key, so a tool can be found by name and not only by its icon. The
+/// Join group's lists the joints My workshop's tools make first, each saying with which, and
+/// the rest after, each saying what it still needs (doc 21 §21.2, doc 06 §6.2).
+fn group_menu(
+    ui: &mut Ui,
+    kit: &mut Kit<'_>,
+    commands: &[Command],
+    m: &RibbonModel<'_>,
+    group: &str,
+    tools: &[Tool],
+) -> Option<Act> {
+    let mut act = None;
+    ui.spacing_mut().interact_size.y = 14.0;
+    ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+    let title = RichText::new(format!("{}    ", group.to_uppercase()))
+        .size(11.0)
+        .color(kit.p.muted);
+    let (response, _) = egui::containers::menu::MenuButton::from_button(
+        egui::Button::new(title).frame(false),
+    )
+    .ui(ui, |ui| {
+        let rows: Vec<(Tool, Option<String>)> = if group == JOIN_GROUP {
+            (m.joints)()
+        } else {
+            tools.iter().map(|&t| (t, None)).collect()
+        };
+        let said = rows.iter().any(|(_, say)| say.is_some());
+        if said {
+            ui.label(
+                RichText::new("The joints your tools make come first")
+                    .size(11.0)
+                    .color(kit.p.muted),
+            );
+        }
+        let width = if said { 430.0 } else { 260.0 };
+        for (tool, say) in rows {
+            let Some(c) = commands.iter().find(|c| c.act == Act::OpenTool(tool)) else {
+                continue;
+            };
+            let dim = !m.has_part && needs_part(tool);
+            let height = if say.is_some() { 44.0 } else { 34.0 };
+            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+            if response.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    CornerRadius::same(theme::radius::SMALL),
+                    kit.p.chip,
+                );
+            }
+            let line = rect.top() + 17.0;
+            kit.paint(
+                ui,
+                c.icon,
+                Rect::from_center_size(pos2(rect.left() + 18.0, line), vec2(22.0, 22.0)),
+                c.name,
+                dim,
+            );
+            ui.painter().text(
+                pos2(rect.left() + 38.0, line),
+                Align2::LEFT_CENTER,
+                c.name,
+                FontId::proportional(13.0),
+                if dim { kit.p.muted } else { kit.p.ink },
+            );
+            if !c.key.is_empty() {
+                ui.painter().text(
+                    pos2(rect.right() - 8.0, line),
+                    Align2::RIGHT_CENTER,
+                    c.key,
+                    FontId::proportional(11.0),
+                    kit.p.muted,
+                );
+            }
+            if let Some(say) = &say {
+                ui.painter().text(
+                    pos2(rect.left() + 38.0, line + 16.0),
+                    Align2::LEFT_CENTER,
+                    say,
+                    FontId::proportional(11.0),
+                    kit.p.muted,
+                );
+            }
+            let tip = if dim {
+                needs_part_tip(c.name, "")
+            } else {
+                c.name.to_string()
+            };
+            if response.on_hover_text(tip).clicked() {
+                act = Some(c.act);
+                ui.close();
+            }
+        }
+    });
+    if m.open_menu
+        .as_deref()
+        .is_some_and(|g| g.eq_ignore_ascii_case(group))
+    {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    }
+    let r = response.rect;
+    paint_caret(ui, pos2(r.right() - 6.0, r.center().y), kit.p.muted);
     act
 }
 

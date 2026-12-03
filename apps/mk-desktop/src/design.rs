@@ -367,7 +367,7 @@ impl Design {
     /// The design's timeline (S2.1): each feature in order, in a maker's words, with its icon;
     /// one past the timeline's marker is rolled back.
     pub fn timeline(&self) -> Vec<TimelineStep> {
-        use solidcraft_doc::FeatureKind as K;
+        use solidcraft_doc::{FeatureKind as K, Operation};
         let marker = self.session.doc.marker;
         self.session
             .doc
@@ -378,10 +378,18 @@ impl Design {
                 let (what, icon) = match &f.kind {
                     K::Sketch { .. } => ("a drawing", "sketch.new"),
                     K::Extrude { .. } => ("pulled up or cut", "make.extrude"),
-                    K::Hole { .. } => ("a hole", "make.hole"),
+                    K::Hole { .. }
+                    | K::Cylinder {
+                        operation: Operation::Cut,
+                        ..
+                    } => joint_step(&f.name).unwrap_or(("a hole", "make.hole")),
                     K::Fillet { .. } => ("rounded over", "make.round"),
                     K::Chamfer { .. } => ("bevelled", "make.bevel"),
                     K::Revolve { .. } => ("turned", "make.revolve"),
+                    K::Combine {
+                        operation: Operation::Cut,
+                        ..
+                    } => ("cut where another part goes in", "make.cut"),
                     K::Combine { .. } => ("joined", "make.join"),
                     K::Split { .. } => ("split", "make.split"),
                     K::Pattern { .. } => ("repeated", "make.repeat"),
@@ -2270,6 +2278,37 @@ pub struct BodyRow {
     pub name: String,
     pub shown: bool,
     pub material: Option<String>,
+}
+
+/// What a joint's holes are on the timeline, in a maker's words, with the joint's own icon (doc
+/// 21 §21.5 step 5): known by the names the joints give their steps (the hardware's for the
+/// first, [`HARDWARE`]; free names after it, "Dowel hole 2").
+const JOINT_STEPS: [(&str, &str, &str); 9] = [
+    ("Dowel (", "a hole for a dowel", "make.join"),
+    ("Dowel hole", "a hole for a dowel", "make.join"),
+    (
+        "Wood screw (",
+        "a hole for a screw, countersunk",
+        "join.screw",
+    ),
+    ("Pilot hole", "a pilot hole for a screw", "join.screw"),
+    ("Pocket screw (", "a pocket for a screw", "join.pocket"),
+    (
+        "Pocket pilot",
+        "a pilot hole for a pocket screw",
+        "join.pocket",
+    ),
+    ("Cam lock (", "a cam's housing", "join.cam"),
+    ("Cam bolt way", "the way for a cam's bolt", "join.cam"),
+    ("Cam bolt hole", "a hole for a cam's bolt", "join.cam"),
+];
+
+/// A joint's hole by its name ([`JOINT_STEPS`]): what it is, and its icon.
+fn joint_step(name: &str) -> Option<(&'static str, &'static str)> {
+    JOINT_STEPS
+        .iter()
+        .find(|(start, ..)| name.starts_with(start))
+        .map(|&(_, what, icon)| (what, icon))
 }
 
 /// One step of the design's timeline: its name, what it is in a maker's words, its icon, and
@@ -4400,6 +4439,21 @@ mod tests {
             "{named:?}"
         );
         assert!(named.contains(&"Dowel hole 2".to_string()), "{named:?}");
+        // On the timeline, each of the six holes says what it is, with the joint's icon.
+        let holes = d.timeline()[before..]
+            .iter()
+            .filter(|s| s.what == "a hole for a dowel" && s.icon == "make.join")
+            .count();
+        assert_eq!(holes, 6, "{:?}", d.timeline());
+        assert_eq!(
+            joint_step("Pilot hole 3"),
+            Some(("a pilot hole for a screw", "join.screw"))
+        );
+        assert_eq!(
+            joint_step("Cam lock (15 mm) 2").map(|s| s.1),
+            Some("join.cam")
+        );
+        assert_eq!(joint_step("Sketch 1"), None);
         let joints = d.joints();
         assert_eq!(joints.len(), 1, "the joint's instructions are kept");
         assert_eq!(

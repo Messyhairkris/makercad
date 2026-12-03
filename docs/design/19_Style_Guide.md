@@ -579,7 +579,9 @@ Not built yet, in the order the journey needs them:
    marking menus* (the four sets S6.3 names; on an edge or a corner the menu says what it found,
    shows it, and offers to round it) *and rolling the timeline back* (the marker after the steps
    that are built, dragged back or on; a step's right-click; "Play to the end"; each move one undo
-   step). Item 4 is built.
+   step). Item 4 is built. *Since 2026-12-03 each ribbon group's name opens its menu*, as
+   Fusion's do (each tool with its icon, name and key), and the Join group's sorts the joints
+   by what My workshop's tools make (doc 21).
 5. Hatching for materials and drawn dimensions (S3.13, S3.14); Sancho's portrait in the strip
    (S8.1); graph paper on the floor stage (*built 2026-12-02*: 100 mm squares, bolder every
    500 mm, or 3 in and a foot; SolidCraft's grid is gone). *Drawn dimensions

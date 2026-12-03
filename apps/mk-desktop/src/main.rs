@@ -4,7 +4,7 @@
 //! makercad [--backend dx12|vulkan|gl] [--retest] [--demo] [--sample [--fit] [--spin SECONDS]
 //!          [--tab design|stock|plan|build|space|share]] [--quest STEP]
 //!          [--findings dresser|sound] [--workshop STEP] [--finish] [--when] [--typed] [--search TEXT]
-//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--shelf [--joint dowels|screws|pockets|cams]] [--tool outline|circle|solid|sizes|hole|round|bevel|dado [--on top|front|right|back|left]] [--fit]]
+//!          [--direct] [--blank [--journey 0|1|2 [--high MM]] [--shelf [--joint dowels|screws|pockets|cams]] [--menu sketch|create|modify|join|choose] [--tool outline|circle|solid|sizes|hole|round|bevel|dado [--on top|front|right|back|left]] [--fit]]
 //!          [--frame [--copies N] [--saw NAME] [--cutting]] [--inches] [--marking edge|corner|face|space] [--roll N]
 //!          [--msaa 1|2|4] [--windowed] [--screenshot PATH]
 //!          [--look daydream|pastel|night-workshop] [--size WxH]
@@ -65,6 +65,7 @@ struct Args {
     inches: bool,
     shelf: bool,
     joint: Option<String>,
+    menu: Option<String>,
     journey: usize,
     tool: Option<mk_desktop::tools::Tool>,
     on: Option<mk_desktop::design::Side>,
@@ -109,6 +110,7 @@ fn parse_args() -> Result<Args, String> {
         inches: false,
         shelf: false,
         joint: None,
+        menu: None,
         journey: 0,
         tool: None,
         on: None,
@@ -176,6 +178,7 @@ fn parse_args() -> Result<Args, String> {
             "--inches" => a.inches = true,
             "--shelf" => a.shelf = true,
             "--joint" => a.joint = Some(value()?),
+            "--menu" => a.menu = Some(value()?),
             "--journey" => {
                 let v = value()?;
                 let n: usize = v.parse().map_err(|_| format!("--journey STEPS, not {v}"))?;
@@ -371,6 +374,7 @@ fn main() {
         inches: args.inches,
         shelf: args.shelf,
         joint: args.joint,
+        menu: args.menu,
         journey: args.journey,
         tool: args.tool,
         on: args.on,

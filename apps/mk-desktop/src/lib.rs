@@ -113,6 +113,9 @@ pub struct Launch {
     /// With `shelf`: that joint made between them ("dowels", "screws", "pockets", "cams"; `--joint`,
     /// for screenshots of what a joint takes).
     pub joint: Option<String>,
+    /// With `blank`: the ribbon group whose menu is open at the start ("join"; `--menu`, for
+    /// screenshots of the joint menu). Opened once; it closes as any menu does.
+    pub menu: Option<String>,
     /// With `blank`: take the journey's first steps with their answers as given (1: the outline,
     /// 2: the outline made solid) (`--journey N`).
     pub journey: usize,
@@ -1750,9 +1753,12 @@ impl MakerApp {
             // search and the keys. Guided and Direct both have it (S2.5).
             if env == Env::Design {
                 if let Some(d) = design {
+                    let joints = || tools::joint_menu(&workshop_tools());
                     let ribbon = shell::RibbonModel {
                         open: self.task.as_ref().map(|t| t.tool),
                         has_part: d.has_body(),
+                        joints: &joints,
+                        open_menu: self.launch.menu.take(),
                     };
                     egui::Panel::top("ribbon")
                         .exact_size(shell::RIBBON_H)
