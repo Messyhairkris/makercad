@@ -118,7 +118,11 @@ from parts that touch"), as are parts that are not boxes on that face.
    out of the end or sit past the far end, another part under 8 mm. One undo step, "Cam locks".
    Measured to 1 mm³, the way's run into the housing worked out across its width.
 5. The joint menu sorted by the workshop's tools; the joints on the cut list and the shopping list;
-   maker words on the timeline.
+   maker words on the timeline. *Picking the two parts by clicking them built 2026-12-02*
+   (`docs/screens/2026-12-02-pick-parts.png`): with any joint's panel open, a click on a part (the
+   engine's exact pick, `Design::body_at`) fills the chooser whose turn it is, the part let in and
+   then the part it goes into, and the panel says which the next click sets; the lists still
+   work.
 
 **For the Crew**: the starting values in §21.2 as one table-driven function (two parts' sizes and a
 joint kind in; the joint's sizes and each part's change out, in the project's system), with hidden

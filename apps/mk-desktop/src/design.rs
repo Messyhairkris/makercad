@@ -4180,6 +4180,28 @@ mod tests {
         assert_eq!(d.undo_label(), Some(CAMS_LABEL));
     }
 
+    /// A click finds the part under it with the engine's exact pick, as a joint's panel takes
+    /// it: the shelf's top, the side's face above the shelf, and nothing off the model.
+    #[test]
+    fn a_click_finds_the_part_under_it() {
+        let mut d = blank();
+        d.draw_outline((0.0, 0.0), 18.0, 300.0)
+            .expect("the side drawn");
+        d.make_solid(400.0).expect("the side");
+        d.draw_outline_at((209.0, 0.0), 400.0, 300.0, &Plane::level(200.0))
+            .expect("the shelf drawn");
+        d.make_solid_as(18.0, Pull::NewPart).expect("the shelf");
+        d.fit_view();
+        let boxes = d.part_boxes();
+        let (side, shelf) = (boxes[0].name.clone(), boxes[1].name.clone());
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let on_shelf = d.on_screen(rect, (300.0, 0.0, 218.0)).expect("seen");
+        assert_eq!(d.body_at(rect, on_shelf), Some(shelf));
+        let on_side = d.on_screen(rect, (9.0, 0.0, 320.0)).expect("seen");
+        assert_eq!(d.body_at(rect, on_side), Some(side));
+        assert_eq!(d.body_at(rect, pos2(5.0, 5.0)), None);
+    }
+
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:
     /// the top layer 2 mm deep less the prismatoid left (its faces 300 x 200, 298 x 198 halfway
     /// up and 296 x 196 on top). It is one undo step, "Bevel", sized by "bevel"; one clicked edge

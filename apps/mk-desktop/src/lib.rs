@@ -1860,12 +1860,12 @@ impl MakerApp {
                                     edge_click(design, task, &view)
                                 }
                                 tools::Tool::Shape => corner_click(design, task, &view),
-                                tools::Tool::Solid
-                                | tools::Tool::LetIn
+                                tools::Tool::LetIn
                                 | tools::Tool::Dowels
                                 | tools::Tool::Screws
                                 | tools::Tool::Pockets
-                                | tools::Tool::Cams
+                                | tools::Tool::Cams => part_click(design, task, &view),
+                                tools::Tool::Solid
                                 | tools::Tool::Sizes
                                 | tools::Tool::Intent
                                 | tools::Tool::Material
@@ -2385,6 +2385,20 @@ fn corner_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egu
         {
             task.add_corner(p);
         }
+    }
+}
+
+/// A click on the view while a joint's panel is open: the part under the pointer (the engine's
+/// exact pick, so a part behind another is never taken) fills the chooser whose turn it is.
+fn part_click(design: &mut design::Design, task: &mut tools::TaskPanel, view: &egui::Response) {
+    if !view.clicked_by(egui::PointerButton::Primary) {
+        return;
+    }
+    if let Some(name) = view
+        .interact_pointer_pos()
+        .and_then(|at| design.body_at(view.rect, at))
+    {
+        task.pick_part(&name);
     }
 }
 

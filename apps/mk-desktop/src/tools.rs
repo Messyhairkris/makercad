@@ -345,6 +345,9 @@ pub struct TaskPanel {
     pub pair: (usize, usize),
     /// "Screws": the screw picked, from the household sizes of the project's system.
     pub wood_screw: Option<WoodScrew>,
+    /// A joint's panel: which chooser a click on a part fills next (0 the part let in, 1 the part
+    /// it goes into).
+    pub next_pick: usize,
 }
 
 /// What a material panel says with no part.
@@ -663,6 +666,7 @@ impl TaskPanel {
             parts: Vec::new(),
             pair: (0, 0),
             wood_screw: None,
+            next_pick: 0,
         }
     }
 
@@ -776,6 +780,23 @@ impl TaskPanel {
             panel.choose(panel.pair);
         }
         panel
+    }
+
+    /// A click on the part called `name` while a joint's panel is open: it fills the chooser
+    /// whose turn it is (the part let in, then the part it goes into, then round again), as
+    /// picking it from the list would. A name the panel does not list changes nothing.
+    pub fn pick_part(&mut self, name: &str) {
+        let Some(i) = self.parts.iter().position(|b| b.name == name) else {
+            return;
+        };
+        let mut pair = self.pair;
+        if self.next_pick == 0 {
+            pair.0 = i;
+        } else {
+            pair.1 = i;
+        }
+        self.next_pick = 1 - self.next_pick;
+        self.choose(pair);
     }
 
     /// Chooses the part let in and the part it goes into, and starts the sizes again from what
@@ -1037,6 +1058,14 @@ impl TaskPanel {
                     });
             });
         }
+        let next = if self.next_pick == 0 { first } else { second };
+        ui.label(
+            RichText::new(format!(
+                "Or click the parts on the model, in this order: the next click sets \u{201c}{next}\u{201d}."
+            ))
+            .size(11.0)
+            .color(p.muted),
+        );
         if pair != self.pair {
             self.choose(pair);
         }
@@ -2600,6 +2629,39 @@ mod tests {
 
         let one = TaskPanel::cams(vec![side], System::Metric);
         assert_eq!(one.outcome(), Err(NOTHING_TO_CAM.to_string()));
+    }
+
+    /// Clicks on the parts fill a joint's choosers in turn, the part let in and then the part it
+    /// goes into, and the panel says what that pair makes; a name it does not list changes
+    /// nothing.
+    #[test]
+    fn clicking_the_parts_fills_the_choosers_in_turn() {
+        let b = |name: &str, lo: [f64; 3], hi: [f64; 3]| PartBox {
+            name: name.into(),
+            lo,
+            hi,
+        };
+        let side = b("Side", [-9.0, -150.0, 0.0], [9.0, 150.0, 400.0]);
+        let shelf = b("Shelf", [9.0, -150.0, 200.0], [409.0, 150.0, 218.0]);
+        let mut panel = TaskPanel::dowels(vec![side, shelf], System::Metric);
+        assert_eq!(panel.pair, (1, 0));
+        panel.pick_part("Side");
+        assert_eq!(panel.pair, (0, 0));
+        assert_eq!(
+            panel.outcome(),
+            Err("Choose two different parts.".to_string())
+        );
+        panel.pick_part("Shelf");
+        assert_eq!(panel.pair, (0, 1));
+        let wrong = panel.outcome().unwrap_err();
+        assert!(wrong.contains("instead"), "{wrong}");
+        panel.pick_part("Shelf");
+        panel.pick_part("Side");
+        assert_eq!(panel.pair, (1, 0));
+        assert!(panel.outcome().is_ok(), "{:?}", panel.outcome());
+        panel.pick_part("Bench");
+        assert_eq!(panel.pair, (1, 0), "not a part: nothing changes");
+        assert_eq!(panel.next_pick, 0);
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {
