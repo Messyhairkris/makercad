@@ -54,8 +54,11 @@ Kris's to design. So the roadmap (doc 14) leads again:
    and the timeline says what each joint's hole is. Next: hardware kept in My workshop (doc 20
    §20.6's "Hardware" form, so the shopping list takes off what you have), and the
    instructions as the Build environment's steps (P5).
-2. The rest of P3: a sheet's offcuts, the 60-part dresser meter timed (< 300 ms on the reference PC),
-   manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
+2. The rest of P3: a sheet's offcuts back to My workshop (they are worked out, shaded and
+   printed since 2026-12-03; quick-add, the Crew's module, reads a part-sheet only in whole
+   feet, so its contract needs a size grammar first: a Crew job), manual and automatic layouts
+   mixed (the 60-part dresser meter is timed: 31 ms after a change on the reference PC, STATUS
+   2026-12-03), a supplier's price list (CSV), reading a pasted product link
    (D39).
 3. P4 (the sketch upgrade and Quick Build) and P5 (Plan and output), in the roadmap's order unless
    Kris says otherwise. The Plan is where the Quest's "when do you need it" is then asked.

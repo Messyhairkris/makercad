@@ -248,8 +248,9 @@ fn board(paper: &mut Paper, cut: &StockCut, n: usize, piece: &Piece, scale: f32)
     paper.y = y - 4.0;
 }
 
-/// One sheet to scale, numbered `n`, its parts where they are cut from it.
-fn sheet(paper: &mut Paper, n: usize, piece: &Piece) {
+/// One sheet to scale, numbered `n`, its parts where they are cut from it, and each offcut worth
+/// keeping shaded and marked "keep" with its sides.
+fn sheet(paper: &mut Paper, cut: &StockCut, n: usize, piece: &Piece) {
     let scale = (paper.wide() - NUMBER) / piece.length as f32;
     let scale = scale.min(SHEET_HEIGHT / piece.width as f32);
     let h = piece.width as f32 * scale;
@@ -258,6 +259,18 @@ fn sheet(paper: &mut Paper, n: usize, piece: &Piece) {
     let x = MARGIN + NUMBER;
     paper.text_at(MONO, 8.0, MARGIN, y + h - 8.0, &n.to_string());
     boxed(paper.page(), (x, y, piece.length as f32 * scale, h), None);
+    for k in &piece.spares {
+        let top = y + h - k.across as f32 * scale;
+        let at = (
+            x + k.at as f32 * scale,
+            top - k.width as f32 * scale,
+            k.length as f32 * scale,
+            k.width as f32 * scale,
+        );
+        boxed(paper.page(), at, Some(0.95));
+        let said = format!("keep {}", cut.rules.sizes(&[k.width, k.length]));
+        name_in(paper, at, &said);
+    }
     for c in &piece.cuts {
         // Across the sheet runs down the page from its top edge.
         let top = y + h - c.across as f32 * scale;
@@ -331,7 +344,7 @@ pub fn cut_list_pdf(cut: &StockCut, title: &str, day: &str) -> Vec<u8> {
             }
             Shape::Sheet { .. } => {
                 for (i, piece) in u.pieces.iter().enumerate() {
-                    sheet(&mut paper, i + 1, piece);
+                    sheet(&mut paper, cut, i + 1, piece);
                 }
             }
         }

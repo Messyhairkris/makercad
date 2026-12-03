@@ -4465,6 +4465,60 @@ mod tests {
         assert!(d.joints().is_empty(), "rolled back: no instructions for it");
     }
 
+    /// Doc 14 P3's exit: "a 60-part dresser meter updates in < 300 ms on the potato". What the
+    /// person waits for after a change: SolidCraft rebuilds the design, measures the parts, and
+    /// the cuts are laid out on the rack. Every one of the 60 parts comes from the rack and
+    /// nothing is bought. The times are printed (`--nocapture`); on the reference PC (i5-6600,
+    /// 2026-12-03) a change took 31 ms (18 to rebuild, 12.5 for the meter), held under 300 ms.
+    /// The first meter after a design opens measures every part from cold (266 ms there, 359
+    /// with a build running alongside): held under a second.
+    #[test]
+    fn a_sixty_part_dresser_meter_updates_in_under_300_ms() {
+        use crate::stock_cut;
+        use mk_units::system::System;
+        let mut d = Design::from_script("Dresser", &stock_cut::dresser_script()).expect("builds");
+        let rack = stock_cut::dresser_rack();
+        let rules = stock_cut::Rules::for_system(System::Imperial);
+        let started = Instant::now();
+        let parts = d.parts();
+        let measured = started.elapsed();
+        let plan = stock_cut::plan(parts, &rack, &Default::default(), &rules);
+        let meter = plan.meter(&rack);
+        let took = started.elapsed();
+        eprintln!("60-part dresser, first meter: {took:?} (measuring {measured:?}); {meter:?}");
+        // A size changed, as "Change a size" does: the top made thicker.
+        let changed = Instant::now();
+        d.set_sizes(&[("top".to_string(), 22.0)]).expect("changes");
+        let rebuilt = changed.elapsed();
+        let updated = Instant::now();
+        let parts = d.parts();
+        let measured_again = updated.elapsed();
+        let replanned = stock_cut::plan(parts, &rack, &Default::default(), &rules);
+        let update = updated.elapsed();
+        eprintln!(
+            "after a change: rebuilt in {rebuilt:?}; meter {update:?} (measuring {measured_again:?})"
+        );
+        let top = replanned
+            .parts
+            .iter()
+            .find(|p| p.name == "Top")
+            .expect("top");
+        assert!((top.size[0] - 22.0).abs() < 1e-6, "{:?}", top.size);
+        assert_eq!(plan.parts.len(), 60);
+        assert_eq!(stock_cut::dresser_parts().len(), 60);
+        assert!(
+            plan.from.iter().all(Option::is_some) && plan.buy.is_empty(),
+            "{:?}",
+            plan.buy
+        );
+        assert_eq!(meter.len(), 5, "every line of the rack is used: {meter:?}");
+        assert!(
+            (rebuilt + update).as_millis() < 300,
+            "{rebuilt:?} + {update:?}"
+        );
+        assert!(took.as_millis() < 1000, "first meter {took:?}");
+    }
+
     /// Three 4 mm screws 45 mm long through an 18 mm side into the end of a shelf: each a 4.5 mm
     /// hole right through the side, countersunk 8 mm across at 90 degrees (a cone 1.75 mm deep),
     /// and a 2.5 mm pilot 27 mm into the shelf. One undo step, "Screws", the pilots following the

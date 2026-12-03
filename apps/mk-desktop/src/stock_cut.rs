@@ -431,10 +431,52 @@ pub struct Piece {
     pub length: f64,
     pub width: f64,
     pub cuts: Vec<Cut>,
-    /// A board's offcut at the far end (mm); a sheet's is not counted.
+    /// A board's offcut at the far end (mm); a sheet's are its `spares`.
     pub offcut: f64,
     /// Whether that offcut is long enough to keep.
     pub kept: bool,
+    /// A sheet's offcuts worth keeping ([`sheet_spares`]); none on a board.
+    pub spares: Vec<Spare>,
+}
+
+/// A sheet's offcut worth keeping (mm): where it starts along the sheet and across it, and how
+/// long and wide it is, as a [`Cut`] is placed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spare {
+    pub at: f64,
+    pub across: f64,
+    pub length: f64,
+    pub width: f64,
+}
+
+/// What is left of a sheet laid out in strips ([`strips`]) that is worth keeping: the band beside
+/// the last strip, the sheet's whole length, and the rest of each strip past its last part, each
+/// kept when both its sides are at least `usable` (the length a board's offcut is kept at, doc 08
+/// §8.4, used for both sides of a sheet's: not sourced to a standard, a starting value). What the
+/// saw takes is left out: the strips' and the parts' kerfs are already in where they start.
+fn sheet_spares(sheet: (f64, f64), rows: &[Strip], next: f64, usable: f64) -> Vec<Spare> {
+    let (side, long) = sheet;
+    let keeps = |length: f64, width: f64| length + 1e-6 >= usable && width + 1e-6 >= usable;
+    let mut out = Vec::new();
+    if keeps(long, side - next) {
+        out.push(Spare {
+            at: 0.0,
+            across: next,
+            length: long,
+            width: side - next,
+        });
+    }
+    for row in rows {
+        if keeps(long - row.used, row.width) {
+            out.push(Spare {
+                at: row.used,
+                across: row.across,
+                length: long - row.used,
+                width: row.width,
+            });
+        }
+    }
+    out
 }
 
 /// How one line is used.
@@ -625,6 +667,7 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>, rules: &Rules) 
                         cuts,
                         offcut: b.offcut,
                         kept: b.offcut >= rules.usable_mm,
+                        spares: Vec::new(),
                     }
                 })
                 .collect();
@@ -642,18 +685,28 @@ fn lay_out(source: &Source, parts: &[&Part], count: Option<u32>, rules: &Rules) 
             }
         }
         Shape::Sheet { sides: (a, b), .. } => {
-            let (pieces, short) = strips((a, b), n as usize, parts, kerf);
+            let (pieces, short) = strips((a, b), n as usize, parts, kerf, rules.usable_mm);
+            // True waste (doc 08 §8.4): neither a part nor an offcut worth keeping.
             let area: f64 = pieces
                 .iter()
                 .flat_map(|s| &s.cuts)
                 .map(|c| c.length * c.width)
-                .sum();
+                .sum::<f64>()
+                + pieces
+                    .iter()
+                    .flat_map(|s| &s.spares)
+                    .map(|k| k.length * k.width)
+                    .sum::<f64>();
             let total = pieces.len() as f64 * a * b;
             Use {
                 source: 0,
                 pieces,
                 of: n,
-                waste: if total > 0.0 { 1.0 - area / total } else { 0.0 },
+                waste: if total > 0.0 {
+                    (1.0 - area / total).max(0.0)
+                } else {
+                    0.0
+                },
                 keep: Vec::new(),
                 short,
             }
@@ -669,12 +722,14 @@ struct Strip {
 }
 
 /// Sheet layout: widest parts first; each into the first strip it fits (as wide or wider, room
-/// left along it), else a new strip on the first sheet with room across, else a new sheet.
+/// left along it), else a new strip on the first sheet with room across, else a new sheet. Each
+/// sheet then says what is left on it worth keeping ([`sheet_spares`], `usable`).
 fn strips(
     sheet: (f64, f64),
     count: usize,
     parts: &[&Part],
     kerf: f64,
+    usable: f64,
 ) -> (Vec<Piece>, Vec<String>) {
     let (side, long) = sheet;
     let mut order: Vec<&Part> = parts.to_vec();
@@ -728,6 +783,7 @@ fn strips(
                     cuts: vec![cut(0.0, 0.0)],
                     offcut: 0.0,
                     kept: false,
+                    spares: Vec::new(),
                 },
                 vec![Strip {
                     across: 0.0,
@@ -742,7 +798,14 @@ fn strips(
             short.push(part.name.clone());
         }
     }
-    (sheets.into_iter().map(|(p, _, _)| p).collect(), short)
+    let pieces = sheets
+        .into_iter()
+        .map(|(mut piece, rows, next)| {
+            piece.spares = sheet_spares(sheet, &rows, next, usable);
+            piece
+        })
+        .collect();
+    (pieces, short)
 }
 
 /// What to buy for the parts that did not fit on `source`: the same stuff, in the fewest
@@ -1889,11 +1952,11 @@ fn meter(ui: &mut Ui, cut: &StockCut, p: &Palette) {
                 s.unit(u.of as usize),
                 u.waste * 100.0
             );
-            if !u.keep.is_empty() {
+            let keep = u.keep.len() + u.pieces.iter().map(|p| p.spares.len()).sum::<usize>();
+            if keep > 0 {
                 words.push_str(&format!(
-                    " \u{b7} {} offcut{} to keep",
-                    u.keep.len(),
-                    if u.keep.len() == 1 { "" } else { "s" }
+                    " \u{b7} {keep} offcut{} to keep",
+                    if keep == 1 { "" } else { "s" }
                 ));
             }
             if !u.short.is_empty() {
@@ -2218,7 +2281,7 @@ fn cuts(ui: &mut Ui, cut: &StockCut, p: &Palette) {
                         );
                         let (rect, _) = ui
                             .allocate_exact_size(vec2(length as f32 * scale, 18.0), Sense::hover());
-                        draw_piece(ui, rect, piece, scale, s, p, true);
+                        draw_piece(ui, rect, piece, scale, s, p, true, &cut.rules);
                     });
                 }
             }
@@ -2230,7 +2293,7 @@ fn cuts(ui: &mut Ui, cut: &StockCut, p: &Palette) {
                             vec2(b as f32 * scale, a as f32 * scale),
                             Sense::hover(),
                         );
-                        draw_piece(ui, rect, piece, scale, s, p, false);
+                        draw_piece(ui, rect, piece, scale, s, p, false, &cut.rules);
                     }
                 });
             }
@@ -2245,7 +2308,10 @@ fn cuts(ui: &mut Ui, cut: &StockCut, p: &Palette) {
     }
 }
 
-/// One board (a bar) or sheet (a rectangle) with its cuts.
+/// One board (a bar) or sheet (a rectangle) with its cuts. A sheet's offcuts worth keeping are
+/// each outlined and marked "keep" with their sides, as on the printed list, so two side by side
+/// read as two pieces.
+#[allow(clippy::too_many_arguments)]
 fn draw_piece(
     ui: &mut Ui,
     rect: Rect,
@@ -2254,6 +2320,7 @@ fn draw_piece(
     s: &Source,
     p: &Palette,
     board: bool,
+    rules: &Rules,
 ) {
     let painter = ui.painter_at(rect.expand(1.0));
     // Waste first, hatched; then what is kept, then the parts over it.
@@ -2275,6 +2342,24 @@ fn draw_piece(
             rect.right_bottom(),
         );
         painter.rect_filled(keep, 0.0, p.chip);
+    }
+    for k in &piece.spares {
+        let keep = Rect::from_min_size(
+            rect.left_top() + vec2(k.at as f32 * scale, k.across as f32 * scale),
+            vec2(k.length as f32 * scale, k.width as f32 * scale),
+        );
+        painter.rect_filled(keep, 0.0, p.chip);
+        painter.rect_stroke(
+            keep,
+            0.0,
+            Stroke::new(1.0, p.line),
+            egui::StrokeKind::Inside,
+        );
+        let said = format!("keep {}", rules.sizes(&[k.width, k.length]));
+        let galley = painter.layout_no_wrap(said, egui::FontId::proportional(11.0), p.muted);
+        if galley.size().x + 8.0 < keep.width() && galley.size().y + 4.0 < keep.height() {
+            painter.galley(keep.center() - galley.size() / 2.0, galley, p.muted);
+        }
     }
     for c in &piece.cuts {
         let r = Rect::from_min_size(
@@ -2436,6 +2521,113 @@ pub fn frame_script() -> Value {
     commands.push(json!({"command": "material.assign", "params": {
         "bodies": names, "material": "Pine"}}));
     json!({ "commands": commands })
+}
+
+/// The parts of a 60-part dresser (doc 14 P3's exit: "a 60-part dresser meter updates in < 300
+/// ms"), in inches, each its name, thickness, width, length and material: doc 08 §8.4's frame (18
+/// parts of 2x4), a carcass of plywood panels (top, bottom, two sides, two shelves and a quarter
+/// inch back), five drawers (a front, a back, two sides and a bottom each) and their ten runners.
+pub fn dresser_parts() -> Vec<(String, f64, f64, f64, &'static str)> {
+    let mut parts = Vec::new();
+    for (what, n, length) in [("Post", 4, 33.0), ("Rail", 8, 15.0), ("Side rail", 6, 12.0)] {
+        for i in 1..=n {
+            parts.push((format!("{what} {i}"), 1.5, 3.5, length, "Pine"));
+        }
+    }
+    for (name, t, w, l) in [
+        ("Top", 0.75, 18.0, 36.0),
+        ("Bottom", 0.75, 15.0, 33.0),
+        ("Side panel 1", 0.75, 15.0, 30.0),
+        ("Side panel 2", 0.75, 15.0, 30.0),
+        ("Shelf 1", 0.75, 14.0, 30.0),
+        ("Shelf 2", 0.75, 14.0, 30.0),
+        ("Back", 0.25, 30.0, 33.0),
+    ] {
+        parts.push((name.to_string(), t, w, l, "Plywood"));
+    }
+    for i in 1..=5 {
+        for (what, t, w, l) in [
+            ("front", 0.75, 5.5, 15.0),
+            ("back", 0.5, 4.5, 13.5),
+            ("side 1", 0.5, 4.5, 14.0),
+            ("side 2", 0.5, 4.5, 14.0),
+            ("bottom", 0.25, 13.5, 14.0),
+        ] {
+            parts.push((format!("Drawer {i} {what}"), t, w, l, "Plywood"));
+        }
+    }
+    for i in 1..=10 {
+        parts.push((format!("Runner {i}"), 0.75, 1.5, 14.0, "Pine"));
+    }
+    parts
+}
+
+/// [`dresser_parts`] as a SolidCraft script, each part a box drawn on the bench and made solid,
+/// side by side; the top's thickness is the named size "top", for a change to time. For the
+/// meter's timing test.
+pub fn dresser_script() -> Value {
+    let inch = 25.4;
+    let mut commands = vec![
+        json!({"command": "material.create", "params": {
+            "name": "Pine", "density_g_cm3": 0.5, "color": "#d8ba88"}}),
+        json!({"command": "material.create", "params": {
+            "name": "Plywood", "density_g_cm3": 0.6, "color": "#e2c79a"}}),
+        json!({"command": "parameters.add", "params": {
+            "name": "top", "expression": format!("{} mm", 0.75 * inch)}}),
+    ];
+    let mut y = 0.0;
+    let mut of: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (name, t, w, l, material) in dresser_parts() {
+        commands.push(json!({"command": "sketch.create", "params": {
+            "plane": "XY", "name": format!("{name} outline")}}));
+        commands.push(json!({"command": "sketch.rectangle.two_point", "params": {
+            "p0": [0.0, y], "p1": [l * inch, y + w * inch]}}));
+        commands.push(json!({"command": "sketch.finish", "params": {}}));
+        let distance = if name == "Top" {
+            "top".to_string()
+        } else {
+            format!("{} mm", t * inch)
+        };
+        commands.push(json!({"command": "solid.extrude", "params": {
+            "distance": distance, "operation": "new", "body_name": name}}));
+        of.entry(material).or_default().push(name);
+        y += (w + 1.0) * inch;
+    }
+    for (material, bodies) in of {
+        commands.push(json!({"command": "material.assign", "params": {
+            "bodies": bodies, "material": material}}));
+    }
+    json!({ "commands": commands })
+}
+
+/// A rack the dresser can be cut from, in inches: 2x4s and 1x2s eight feet long, and four by
+/// eight sheets of 3/4, 1/2 and 1/4 inch plywood.
+pub fn dresser_rack() -> Vec<Source> {
+    let inch = 25.4;
+    let line = |key: &str, kind: &str, shape: Shape, qty: u32| Source {
+        key: key.into(),
+        kind_name: kind.into(),
+        material: kind.to_lowercase(),
+        shape,
+        qty,
+        workshop: true,
+        price: None,
+    };
+    let board = |a: f64, b: f64| Shape::Board {
+        section: (a * inch, b * inch),
+        length: 96.0 * inch,
+    };
+    let sheet = |t: f64| Shape::Sheet {
+        thickness: t * inch,
+        sides: (48.0 * inch, 96.0 * inch),
+    };
+    vec![
+        line("w1", "Pine", board(1.5, 3.5), 10),
+        line("w2", "Pine", board(0.75, 1.5), 4),
+        line("w3", "", sheet(0.75), 2),
+        line("w4", "", sheet(0.5), 2),
+        line("w5", "", sheet(0.25), 2),
+    ]
 }
 
 #[cfg(test)]
@@ -2912,6 +3104,35 @@ mod tests {
             }
         }
         assert!(plan.buy.is_empty());
+        // What is left worth keeping, both sides 150 mm or more: the band past the last strip
+        // (1220 - 886.4 mm across, the sheet's length), and the shelf's strip past the shelf. The
+        // 30.4 mm past the second side is not.
+        let piece = &plan.uses[0].pieces[0];
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let want = [(0.0, 886.4, 2440.0, 333.6), (563.2, 603.2, 1876.8, 280.0)];
+        assert_eq!(piece.spares.len(), 2, "{:?}", piece.spares);
+        for (k, (at, across, length, width)) in piece.spares.iter().zip(want) {
+            assert!(
+                near(k.at, at)
+                    && near(k.across, across)
+                    && near(k.length, length)
+                    && near(k.width, width),
+                "{k:?}"
+            );
+            for c in cuts {
+                let apart = k.at + k.length <= c.at + 1e-6
+                    || c.at + c.length <= k.at + 1e-6
+                    || k.across + k.width <= c.across + 1e-6
+                    || c.across + c.width <= k.across + 1e-6;
+                assert!(apart, "{k:?} is over {c:?}");
+            }
+        }
+        // True waste is what is neither a part nor kept (doc 08 §8.4).
+        let parts: f64 = cuts.iter().map(|c| c.length * c.width).sum();
+        let kept: f64 = piece.spares.iter().map(|k| k.length * k.width).sum();
+        let waste = 1.0 - (parts + kept) / (1220.0 * 2440.0);
+        assert!(near(plan.uses[0].waste, waste), "{}", plan.uses[0].waste);
+        assert!(waste < 0.14, "{waste}");
     }
 
     #[test]
