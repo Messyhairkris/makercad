@@ -31,7 +31,14 @@ Plan, Build, Space and Share environments, and the Findings on the real design.
 4. **The newest test pass** is `docs/test-passes/Test pass - MakerCAD modelling, Stock and Cut,
    joinery - 2026-12-04.html` (Kris's physical tests on Friday 4 December): open it in a browser,
    it saves as you type and exports the results as text. Its "Your call" section holds the open
-   decisions.
+   decisions. It covers everything built since the 23 November pass (`Test pass - MakerCAD pause
+   point - 2026-11-23.html`), which came after `Test pass - MakerCAD Quest workshop Findings -
+   2026-11-22.html`; `docs/history/v4/` holds a pass from the earlier version. Results come back
+   into a session to be worked through (doc 19's rule: reproduce, fix, test, then say so).
+5. **Kris is upgrading the PC** (2026-12-03: more memory and an SSD). Until then: one heavy job at
+   a time, never an app build while the Crew's lanes run, and never two cargo commands in one
+   shell call (a small-crate check sets `CARGO_TARGET_DIR`, and an app build after it in the same
+   shell rebuilt everything into the scratch folder: 4.3 GB, C: down to 0.5 GB).
 
 ## The order of work now
 
@@ -54,11 +61,9 @@ Kris's to design. So the roadmap (doc 14) leads again:
    and the timeline says what each joint's hole is. Next: hardware kept in My workshop (doc 20
    §20.6's "Hardware" form, so the shopping list takes off what you have), and the
    instructions as the Build environment's steps (P5).
-2. The rest of P3: a sheet's offcuts back to My workshop (they are worked out, shaded and
-   printed since 2026-12-03; quick-add, the Crew's module, reads a part-sheet only in whole
-   feet, so its contract needs a size grammar first: a Crew job), manual and automatic layouts
-   mixed (the 60-part dresser meter is timed: 31 ms after a change on the reference PC, STATUS
-   2026-12-03), a supplier's price list (CSV), reading a pasted product link
+2. The rest of P3 (a sheet's offcuts are kept, shown, printed and put back in My workshop, and
+   quick-add reads metric sheet lines, since 2026-12-03; the 60-part dresser meter is timed: 31 ms
+   after a change on the reference PC): manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
    (D39).
 3. P4 (the sketch upgrade and Quick Build) and P5 (Plan and output), in the roadmap's order unless
    Kris says otherwise. The Plan is where the Quest's "when do you need it" is then asked.
@@ -123,14 +128,12 @@ Gordon drafting each contract, reference and hidden tests as a PA, Kimi and Qwen
 modules, Deepak the tests, every mutation survivor judged (STATUS has both rows). Neither is in the
 window yet: fetching a pasted link, and CSV in and out on My workshop, are app work.
 
-**Wave 11 is specified (2026-12-03)**, ready to draft: `wave11.py`, one module, `sheet_sides` (a
-sheet's two sides read however a maker writes them, `2440 x 1220`, `24 x 48 in`, `4x8`, and written
-back in words that read the same), campaign 37; Gordon's brief is `briefs/gordon_sheet_sides_brief.md`;
-run `lane_a10.ps1 -ModuleList sheet_sides -Wave wave11.py`, then `lane_b_one.ps1 -Name sheet_sides`.
-It is what quick-add needs to read a metric sheet line (today `3 sheets 18mm birch ply 2440 x 1220`
-loses its thickness) and what Stock & Cut needs to put a sheet's offcuts back in My workshop; wiring
-it into quick-add's rule 5 is Claude's (a change to quick-add's contract). Deepak drafts once he is
-an approved PA in `crew/personnel.json`; until then Gordon drafts, Deepak tests.
+**Wave 11 landed the same morning (2026-12-03)**: `sheet_sides` (a sheet's two sides read however
+a maker writes them and written back in words that read the same; `wave11.py`, campaign 37),
+specified, drafted by Gordon, written by Hoss, tested by Deepak and wired into quick-add's rule 5
+(v2) and "We've cut it" within about three hours. `lane_a10.ps1 -Wave <file>` and
+`lane_b_one.ps1 -Name <module>` are the lanes for a single module. Deepak drafts once he is an
+approved PA in `crew/personnel.json`; until then Gordon drafts, Deepak tests.
 
 **Lessons from wave 10** (ATLAS `crew/runners/mk_pipeline/README.md`, "Things that bit"): build
 nothing else while either lane runs (the drafting lane's disk floor is 5 GB; a campaign's gate

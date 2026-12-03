@@ -1644,15 +1644,69 @@ pub fn after_cut(plan: &Plan, sources: &[Source], system: System) -> AfterCut {
             }
             _ => out.own += n,
         }
-        if let Shape::Board { section, .. } = source.shape {
-            out.offcuts.extend(
+        match source.shape {
+            Shape::Board { section, .. } => out.offcuts.extend(
                 u.keep
                     .iter()
                     .filter_map(|&mm| offcut_line(source, section, mm, system)),
-            );
+            ),
+            Shape::Sheet { thickness, .. } => out.offcuts.extend(
+                u.pieces
+                    .iter()
+                    .flat_map(|p| &p.spares)
+                    .filter_map(|k| sheet_offcut_line(source, thickness, k, system)),
+            ),
         }
     }
     out
+}
+
+/// A sheet's offcut ([`Spare`]) as a workshop line of its own: "1 sheet 18mm birch plywood 280 x
+/// 1876 mm", or `1 sheet 3/4" birch plywood 11 x 73 7/8 in` in an inch project, its sides rounded
+/// down (`sheet_sides::write_sides`) so it is never said to be bigger than it is. The thickness
+/// is written in inches only when a sixteenth says it to within 0.01 mm (a 3/4 in sheet, 19.05
+/// mm), else in millimetres (a 19 mm sheet stays 19mm), so the piece fits what the sheet fitted. None when quick-add would not read it back as that piece
+/// (a material quick-add has no sheet word for).
+fn sheet_offcut_line(
+    source: &Source,
+    thickness: f64,
+    k: &Spare,
+    system: System,
+) -> Option<NewLine> {
+    use mk_inventory::sheet_sides::{read_sides, write_sides, Sides};
+    let metric = system == System::Metric;
+    let sides = Sides {
+        short_mm: k.width.min(k.length),
+        long_mm: k.width.max(k.length),
+    };
+    let written = write_sides(sides, metric);
+    let want = read_sides(&written)?;
+    let sixteenths = (thickness / 25.4 * 16.0).round() / 16.0 * 25.4;
+    let thick = if !metric && (sixteenths - thickness).abs() < 0.01 {
+        mk_units::format_inches(sixteenths, 16)
+    } else {
+        format!("{}mm", (thickness * 100.0).round() / 100.0)
+    };
+    let said = format!("1 sheet {thick} {} {written}", source.stuff());
+    let item = quick_add(&said);
+    match shape_of(&item)? {
+        Shape::Sheet {
+            thickness: t,
+            sides: (a, b),
+        } if (t - thickness).abs() < 0.01
+            && (a - want.short_mm).abs() < 1e-6
+            && (b - want.long_mm).abs() < 1e-6
+            && item.qty == 1 =>
+        {
+            Some(NewLine {
+                said,
+                qty: 1,
+                kind_name: source.kind_name.clone(),
+                each: None,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// An offcut `mm` long of a board line, as a workshop line of its own ("1 pine 2x4, 298 mm" or
@@ -3133,6 +3187,32 @@ mod tests {
         let waste = 1.0 - (parts + kept) / (1220.0 * 2440.0);
         assert!(near(plan.uses[0].waste, waste), "{}", plan.uses[0].waste);
         assert!(waste < 0.14, "{waste}");
+        // "We've cut it" puts both back in My workshop, rounded down, in words quick-add reads back
+        // as those pieces (a 19 mm sheet is not quite 3/4 in, so its thickness stays in mm).
+        let said = |system| -> Vec<String> {
+            after_cut(&plan, &full, system)
+                .offcuts
+                .into_iter()
+                .map(|l| l.said)
+                .collect()
+        };
+        assert_eq!(
+            said(System::Metric),
+            [
+                "1 sheet 19mm birch plywood 333 x 2440 mm",
+                "1 sheet 19mm birch plywood 280 x 1876 mm"
+            ]
+        );
+        assert_eq!(
+            said(System::Imperial),
+            [
+                "1 sheet 19mm birch plywood 13 1/8 x 96 1/16 in",
+                "1 sheet 19mm birch plywood 11 x 73 7/8 in"
+            ]
+        );
+        let back = quick_add("1 sheet 19mm birch plywood 280 x 1876 mm");
+        assert_eq!(back.sheet_mm, Some((280.0, 1876.0)));
+        assert_eq!(after_cut(&plan, &full, System::Metric).sheets, 1);
     }
 
     #[test]

@@ -157,6 +157,19 @@ fn read_sheet(words: &mut Vec<String>, pos: usize, item: &mut Item) {
             words.remove(i);
         }
     }
+    // rule 5 (v2, 2026-12-03): the sides however a maker writes them ("2440 x 1220", "1220x2440mm",
+    // "24 x 48 in", a sheet's offcut "280 x 1876 mm"), found before the thickness is read, so
+    // they are not taken for it (`crate::sheet_sides`, the Crew's wave 11).
+    if size.is_none() {
+        let found = {
+            let said: Vec<&str> = words.iter().map(String::as_str).collect();
+            crate::sheet_sides::find_sides(&said)
+        };
+        if let Some((sides, at)) = found {
+            size = Some((sides.short_mm, sides.long_mm));
+            words.drain(at);
+        }
+    }
     if size.is_none() {
         size = Some((1219.2, 2438.4));
         item.notes.push("a full sheet is 4' x 8'".to_string());

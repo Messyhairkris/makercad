@@ -24,6 +24,8 @@
 //! `product_page`: Read a supplier product page (D39, doc 20 section 20.5): standard library only.
 //!
 //! `stock_csv`: Stock CSV in and out (doc 20 step 4): a spreadsheet of boards and sheets becomes rows.
+//!
+//! `sheet_sides`: A sheet's two sides, read and written (quick-add rule 5; doc 20 sections 20.5-20.6).
 
 mod units {
     pub use mk_units::{nominal_lumber, parse_length, Unit};
@@ -35,6 +37,7 @@ pub mod drift;
 pub mod library;
 pub mod product_page;
 pub mod quickadd;
+pub mod sheet_sides;
 pub mod stock_csv;
 pub mod taxonomy;
 pub mod taxonomy_data;

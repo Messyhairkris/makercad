@@ -211,19 +211,19 @@ const ITEMS = [
    {id:"k_material", t:"Pick a material and see the weight",
     d:"Open “What it's made of”, pick birch plywood.",
     e:"The part takes the look and the hatch at once, and the panel shows its weight before you press Enter (about 0.6 to 0.7 g/cm³ times the volume)."},
-   {id:"k_line", t:"Add a stock line with a photo",
+   {id:"k_line", t:"Add a stock line with a photo", isnew:1,
     d:"Open My workshop, add <code>2 full sheets 3/4 ply</code> (the form its tests use), then try a metric one the way you would say it, e.g. <code>3 sheets 18mm birch ply 2440 x 1220</code>. Drop a photo of a board on the window, add a price.",
-    e:"Each a line with its kind guessed, its size and weight worked out, the photo as its card picture, the price kept with where and when. Expect the metric line to go wrong, and say what it made of it: reading the rules on 3 December, quick-add takes a sheet's size only in whole feet (<code>4x8</code>), so <code>2440 x 1220</code> is not read as the sides and spoils the thickness too (“could not read the thickness: 18mm 2440 1220”, three 4 x 8 ft sheets with no thickness, which Stock & Cut cannot cut from). <code>3 sheets 18mm birch ply</code> (a full sheet assumed, with a note) should read. Metric sheet sizes are the Crew's next job."}
+    e:"Each a line with its kind guessed, its size and weight worked out, the photo as its card picture, the price kept with where and when. The metric line: 3 sheets of birch plywood, 18 mm thick, 1220 x 2440 mm, with only the plywood note. Fixed on 3 December: until then quick-add took a sheet's size only in whole feet (<code>4x8</code>), so <code>2440 x 1220</code> spoiled the thickness. Try other ways you write sheets too (<code>1220x2440mm</code>, <code>24 x 48 in</code>, <code>2' x 4'</code>); a bare <code>24 x 48</code> is refused on purpose (inches or feet?). Say any that reads wrong."}
   ]},
  {n:"04", t:"Stock & Cut", time:"~20 min",
   note:"Built 1 to 2 December. Try it on the shelf model and on a design of your own. “Bought” and “We've cut it” change My workshop.",
   items:[
    {id:"c_bind", t:"Parts bound to what you have",
-    d:"Set both parts of the side-and-shelf model to birch plywood (What it's made of), make sure My workshop has an 18 mm sheet (added as <code>1 sheet 18mm birch ply</code>, not with metric sides: see the point above), and open the Stock & Cut tab.",
+    d:"Set both parts of the side-and-shelf model to birch plywood (What it's made of), make sure My workshop has an 18 mm sheet (the metric line above will do), and open the Stock & Cut tab.",
     e:"Both parts cut from the sheet, laid out to scale with the saw's cuts dark and offcuts worth keeping shaded; the meter in the status bar; anything short on the shopping list. If they say “Buy it” instead, note the sheet line: a 3/4 in (19 mm) sheet may not count as 18 mm."},
    {id:"c_spares", t:"A sheet's offcuts worth keeping", isnew:1,
     d:"On the same page, look at the sheet: then print the cut list and find the same sheet on it.",
-    e:"Shaded on the sheet, each outlined and marked “keep” with its two sides: the band beside the last strip, and each strip's tail past its last part, when both its sides are at least 150 mm (6 in, the same as a board's). The meter says “N offcuts to keep”, and the waste % counts only what is neither a part nor kept. On paper each is marked “keep” with its two sides. Built 3 December. They are <b>not yet</b> put back in My workshop by “We've cut it” (only a board's are): My workshop's quick-add reads a part-sheet only in whole feet."},
+    e:"Shaded on the sheet, each outlined and marked “keep” with its two sides: the band beside the last strip, and each strip's tail past its last part, when both its sides are at least 150 mm (6 in, the same as a board's). The meter says “N offcuts to keep”, and the waste % counts only what is neither a part nor kept. On paper each is marked “keep” with its two sides. Built 3 December."},
    {id:"c_saw", t:"Cut with your saw",
     d:"Choose a saw in “Cut with” (add one to My workshop first if there is none).",
     e:"The cuts are laid out again with that saw's kerf (a table saw 3.2 mm, a circular saw 2.4 mm, a jigsaw 1.5 mm)."},
@@ -233,9 +233,9 @@ const ITEMS = [
    {id:"c_print", t:"Print the cut list", isnew:1,
     d:"Click “Print the cut list”, then print it on paper at 100%.",
     e:"A PDF opens: title, saw, the boards and sheets drawn to scale with the parts named on them, the parts table, what to buy, and (after section 05) the joints' hardware and “How it goes together”. Readable on paper?"},
-   {id:"c_cut", t:"We've cut it (changes My workshop)",
+   {id:"c_cut", t:"We've cut it (changes My workshop)", isnew:1,
     d:"On a test line, click “We've cut it” and say yes.",
-    e:"It asks first. Then the boards or sheets used come off the rack and each board offcut kept goes on as a line of its own, rounded down (a sheet's offcuts do not yet, see the point above)."}
+    e:"It asks first. Then the boards or sheets used come off the rack and each offcut kept goes on as a line of its own, rounded down: a board's as <code>1 pine 2x4, 298 mm</code>, a sheet's (since 3 December) as <code>1 sheet 18mm birch plywood 280 x 1876 mm</code>. Open My workshop: each new line should read back as exactly that piece."}
   ]},
  {n:"05", t:"Joinery: the six joints", time:"~30 min",
   note:"All six of doc 21's joints were built on 2 December, each measured against the engine's exact volumes. Use <code>--blank --shelf --fit</code> for each, or Undo between them. The parts are Body1 (the side) and Body2 (the shelf).",
