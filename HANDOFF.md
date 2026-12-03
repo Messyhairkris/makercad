@@ -1,4 +1,4 @@
-# MakerCAD: handoff (kept current; last brought up to date 2026-12-02)
+# MakerCAD: handoff (kept current; last brought up to date 2026-12-03)
 
 Written for Kris and for whoever (a person, Gordon and the Crew, or a new Claude session) picks this
 up next. It is short on purpose: the long record is `STATUS.md` (one row per claim, with the command
@@ -117,21 +117,26 @@ kept to be shared later.
 Each is a pure module with no window and no engine, so a contract, a reference and hidden tests can
 judge it (see the `crew-tasking` notes in the ATLAS harness):
 
-**Wave 10 is specified (2026-12-02)**, ready to draft: `ATLAS-api-harness/crew/runners/mk_pipeline/wave10.py`
-holds two mk-inventory modules, `lane_a10.ps1` runs each one's drafter (the spec's `pa`), and the
-briefs are in `briefs/`. Kris asked for Gordon and Deepak to create the campaigns; Deepak drafts once
-he is an approved PA in `crew/personnel.json` (until then Gordon drafts both, Deepak tests). The
-drafting lane needs 5 GB free on C: (it had 2.3 GB on 2026-12-02; Kris was asked about clearing old
-Crew build caches, and is weighing an SSD and more memory).
+**Wave 10 landed (2026-12-03)** in mk-inventory: `product_page` (a supplier page's name, price,
+currency, image and SKU, D39) and `stock_csv` (a stock spreadsheet in and out, doc 20 step 4),
+Gordon drafting each contract, reference and hidden tests as a PA, Kimi and Qwen writing the
+modules, Deepak the tests, every mutation survivor judged (STATUS has both rows). Neither is in the
+window yet: fetching a pasted link, and CSV in and out on My workshop, are app work.
 
-- **A supplier product page to a stock line** (D39, `product_page`, campaign mk-core-35): given a
-  page's HTML (already fetched) and its address, the product's name, price and currency, image
-  (made absolute) and SKU, from JSON-LD, then Open Graph and price meta tags, then the title. No
-  fetching inside the module.
-- **CSV in and out for stock lines** (doc 20 step 4, `stock_csv`, mk-core-36): a supplier's or a
-  maker's CSV of boards and sheets into rows (sizes to mm, fractions and unit words, semicolon
-  exports, quoted fields), each bad row a problem with its line number; the workshop written back
-  out, round-tripping.
+**Wave 11 is specified (2026-12-03)**, ready to draft: `wave11.py`, one module, `sheet_sides` (a
+sheet's two sides read however a maker writes them, `2440 x 1220`, `24 x 48 in`, `4x8`, and written
+back in words that read the same), campaign 37; Gordon's brief is `briefs/gordon_sheet_sides_brief.md`;
+run `lane_a10.ps1 -ModuleList sheet_sides -Wave wave11.py`, then `lane_b_one.ps1 -Name sheet_sides`.
+It is what quick-add needs to read a metric sheet line (today `3 sheets 18mm birch ply 2440 x 1220`
+loses its thickness) and what Stock & Cut needs to put a sheet's offcuts back in My workshop; wiring
+it into quick-add's rule 5 is Claude's (a change to quick-add's contract). Deepak drafts once he is
+an approved PA in `crew/personnel.json`; until then Gordon drafts, Deepak tests.
+
+**Lessons from wave 10** (ATLAS `crew/runners/mk_pipeline/README.md`, "Things that bit"): build
+nothing else while either lane runs (the drafting lane's disk floor is 5 GB; a campaign's gate
+allows 900 s to compile and 180 s to test, and an app build alongside failed Hoss twice); never
+reuse a campaign number (the keeper took a reused folder's old summary for a stalled run and ran
+the campaign a second time beside lane B).
 - **QR labels for where things are kept** (doc 20 step 4): a place name to a printable label (QR code
   and words) as SVG. Not specified yet: a QR encoder in std alone is large; the app may take a
   permissively licensed crate instead.
@@ -140,13 +145,14 @@ Crew build caches, and is weighing an SSD and more memory).
 
 ## Known gaps and risks (honest list)
 
-- No joinery; the Findings are a demo; a project does not remember that it is finished; a plan does
+- Joinery v1 is not yet the Build environment's steps; the Findings are a demo; a project does not remember that it is finished; a plan does
   nothing with a tool's days.
 - "We've cut it" changes the workshop with no undo: it says what it will do and waits for a yes.
 - Material numbers in the rules (pine 10,000 MPa, plywood 6,000 MPa, 2 mm sag per metre) are handbook
   values marked "not yet sourced".
 - Performance is timed only in a **debug** build on the reference PC (51 to 57 FPS orbiting the sample;
-  1.1 to 1.7 s to the first frame); the 60-part meter is not timed yet.
+  1.1 to 1.7 s to the first frame); the 60-part meter in the tests' optimised profile (31 ms after a
+  change, 266 ms the first time a design opens).
 - `add_leftovers` (the finish offer) adds materials and then tools in separate steps: a failure between
   them could add the materials twice on a retry. Rare; not fixed.
 - A metric length typed into an imperial project is nearly always rounded to 1/64 inch and says so.

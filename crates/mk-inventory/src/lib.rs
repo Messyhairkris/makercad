@@ -20,6 +20,10 @@
 //! builds for the browser too.
 //!
 //! `drift`: Inventory drift between a project's snapshot and the workshop library
+//!
+//! `product_page`: Read a supplier product page (D39, doc 20 section 20.5): standard library only.
+//!
+//! `stock_csv`: Stock CSV in and out (doc 20 step 4): a spreadsheet of boards and sheets becomes rows.
 
 mod units {
     pub use mk_units::{nominal_lumber, parse_length, Unit};
@@ -29,7 +33,9 @@ pub mod availability;
 pub mod drift;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod library;
+pub mod product_page;
 pub mod quickadd;
+pub mod stock_csv;
 pub mod taxonomy;
 pub mod taxonomy_data;
 
