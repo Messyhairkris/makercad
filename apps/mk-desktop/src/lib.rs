@@ -643,6 +643,7 @@ impl MakerApp {
         cut.ordered = ordered;
         cut.saws = saws;
         cut.hardware = design.hardware();
+        cut.joints = design.joints().into_iter().cloned().collect();
         if saw.is_some() {
             cut.cut_with(saw);
         }
@@ -896,6 +897,13 @@ impl MakerApp {
                 Some(s) => put_entry(project, space::SPACE_ENTRY, space::space_json(&s)),
                 None => project.others.retain(|(n, _)| n != space::SPACE_ENTRY),
             }
+            // The joints' instructions: those built, kept with the design (doc 21 §21.4).
+            let joints: Vec<design::JointNote> = design.joints().into_iter().cloned().collect();
+            if joints.is_empty() {
+                project.others.retain(|(n, _)| n != design::JOINTS_ENTRY);
+            } else {
+                put_entry(project, design::JOINTS_ENTRY, design::joints_json(&joints));
+            }
         }
         let Some(project) = self.project.as_ref() else {
             return "Not saved.".into();
@@ -932,6 +940,13 @@ impl MakerApp {
                     .iter()
                     .find(|(n, _)| n == space::SPACE_ENTRY)
                     .and_then(|(_, bytes)| space::read_space(bytes));
+                d.joint_notes = loaded
+                    .project
+                    .others
+                    .iter()
+                    .find(|(n, _)| n == design::JOINTS_ENTRY)
+                    .map(|(_, bytes)| design::read_joints(bytes))
+                    .unwrap_or_default();
                 self.design = Some(d);
                 self.project = Some(loaded.project);
                 self.screen = Screen::Design;

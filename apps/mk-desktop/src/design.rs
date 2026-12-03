@@ -116,6 +116,9 @@ pub struct Design {
     answers_undone: Vec<Given>,
     /// The space it has to fit in, when one was said ("Where it fits").
     pub space: Option<crate::space::Space>,
+    /// The joints' instructions, each kept by the name of its first step (doc 21 §21.4); those
+    /// whose step is built are [`Design::joints`].
+    pub joint_notes: Vec<JointNote>,
 }
 
 /// An answer the journey takes outside SolidCraft's engine that Undo covers all the same (doc 19
@@ -256,6 +259,7 @@ impl Design {
             answers: Vec::new(),
             answers_undone: Vec::new(),
             space: None,
+            joint_notes: Vec::new(),
         };
         design.home_view();
         Ok(design)
@@ -1027,6 +1031,9 @@ impl Design {
             ));
         }
         let name = free_name(&self.size_names(), c.kind.size_name());
+        let made = Made::LetIn { depth: depth_mm };
+        let note = joint_words(made, &c, find(inner)?, find(outer)?, self.mat);
+        let before = self.session.doc.features.len();
         self.run_group(
             c.kind.words(),
             &[
@@ -1045,7 +1052,9 @@ impl Design {
                     }),
                 ),
             ],
-        )
+        )?;
+        self.note_joint(before, note);
+        Ok(())
     }
 
     /// Dowels between the part `inner` and the part `outer` it touches (doc 21 §21.2): at each of
@@ -1101,7 +1110,15 @@ impl Design {
                 ));
             }
         }
-        self.run_group(DOWELS_LABEL, &steps)
+        let made = Made::Dowels {
+            diameter: diameter_mm,
+            length: length_mm,
+        };
+        let note = joint_words(made, &c, find(inner)?, find(outer)?, self.mat);
+        let before = self.session.doc.features.len();
+        self.run_group(DOWELS_LABEL, &steps)?;
+        self.note_joint(before, note);
+        Ok(())
     }
 
     /// A butt joint: `screw` screws `length_mm` long through the part `outer` into the end of the
@@ -1168,7 +1185,15 @@ impl Design {
                 }),
             ));
         }
-        self.run_group(SCREWS_LABEL, &steps)
+        let made = Made::Screws {
+            screw: *screw,
+            length: length_mm,
+        };
+        let note = joint_words(made, &c, find(inner)?, find(outer)?, self.mat);
+        let before = self.session.doc.features.len();
+        self.run_group(SCREWS_LABEL, &steps)?;
+        self.note_joint(before, note);
+        Ok(())
     }
 
     /// Pocket screws `length_mm` long from the part `inner` into the part `outer` it touches (doc
@@ -1235,7 +1260,12 @@ impl Design {
                 &pilots[i],
             ));
         }
-        self.run_group(POCKETS_LABEL, &steps)
+        let made = Made::Pockets { length: length_mm };
+        let note = joint_words(made, &c, find(inner)?, find(outer)?, self.mat);
+        let before = self.session.doc.features.len();
+        self.run_group(POCKETS_LABEL, &steps)?;
+        self.note_joint(before, note);
+        Ok(())
     }
 
     /// Cam locks between the part `inner` and the part `outer` it touches (doc 21 §21.2), each
@@ -1285,7 +1315,14 @@ impl Design {
             let bolt = (CAM_BOLT_HOLE, k.bolt_depth);
             steps.push(hole(at, k.toward, bolt, outer, &bolts[i]));
         }
-        self.run_group(CAMS_LABEL, &steps)
+        let made = Made::Cams {
+            from_end: from_end_mm,
+        };
+        let note = joint_words(made, &c, inner_box, outer_box, self.mat);
+        let before = self.session.doc.features.len();
+        self.run_group(CAMS_LABEL, &steps)?;
+        self.note_joint(before, note);
+        Ok(())
     }
 
     /// The edges of `body` as the kernel has them (`model.edges`): each by its two ends and the
@@ -1491,6 +1528,35 @@ impl Design {
             .chain((2..).map(|i| format!("{base} {i}")))
             .filter(|name| !taken.contains(&name.as_str()))
             .take(n)
+            .collect()
+    }
+
+    /// Keeps `note` for the joint whose steps start at `before` (the design's step count before it
+    /// was made), by the name of its first step.
+    fn note_joint(&mut self, before: usize, mut note: JointNote) {
+        if let Some(first) = self.session.doc.features.get(before) {
+            note.step = first.name.clone();
+            self.joint_notes.retain(|n| n.step != note.step);
+            self.joint_notes.push(note);
+        }
+    }
+
+    /// The instructions of the design's joints that are built and switched on, in the order they
+    /// were made (doc 21 §21.4): a joint undone, rolled back or switched off drops out, and comes
+    /// back with its step.
+    pub fn joints(&self) -> Vec<&JointNote> {
+        let doc = &self.session.doc;
+        let built = doc.marker.unwrap_or(doc.features.len());
+        let live: Vec<&str> = doc
+            .features
+            .iter()
+            .take(built)
+            .filter(|f| !f.suppressed)
+            .map(|f| f.name.as_str())
+            .collect();
+        self.joint_notes
+            .iter()
+            .filter(|n| live.contains(&n.step.as_str()))
             .collect()
     }
 
@@ -2575,9 +2641,9 @@ pub fn wood_screws(system: mk_units::system::System) -> &'static [WoodScrew] {
 }
 
 /// Where the dowels or the screws between two touching parts go (doc 21 §21.2), each the middle of
-/// one on the face they share (mm): along the long side of where they touch, centred across its thin side,
-/// 25 mm in from each end (a quarter of it when it is short), two at least and one more for each
-/// 125 mm.
+/// one on the face they share (mm): along the long side of where they touch, centred across its
+/// thin side, 25 mm in from each end (a quarter of it when it is short), two at least and one more
+/// for each 125 mm.
 pub fn joint_places(c: &Contact) -> Vec<[f64; 3]> {
     let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
     let span = |j: usize| c.hi[j] - c.lo[j];
@@ -2607,6 +2673,263 @@ pub fn joint_places(c: &Contact) -> Vec<[f64; 3]> {
 pub fn dowel_depths(c: &Contact, length_mm: f64) -> (f64, f64) {
     let into_outer = (length_mm / 2.0).min(c.thick * 2.0 / 3.0);
     (into_outer, length_mm - into_outer)
+}
+
+/// Where a project keeps its joints' instructions (doc 21 §21.4).
+pub const JOINTS_ENTRY: &str = "project/joints.json";
+
+/// A joint's instructions in a maker's words (doc 21 §21.4), in the project's system: what to do,
+/// in order, every distance from an edge a rule can be put to. Kept with the design by the name of
+/// the joint's first step, so a joint undone, rolled back or switched off drops out
+/// ([`Design::joints`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct JointNote {
+    pub step: String,
+    pub title: String,
+    pub words: Vec<String>,
+}
+
+/// What a joint was made with, for its instructions (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Made {
+    LetIn { depth: f64 },
+    Dowels { diameter: f64, length: f64 },
+    Screws { screw: WoodScrew, length: f64 },
+    Pockets { length: f64 },
+    Cams { from_end: f64 },
+}
+
+/// The near side of a part along each axis (x, y, z), as a maker names it: distances are
+/// measured from there.
+fn near_side(axis: usize) -> &'static str {
+    ["left end", "front", "bottom"][axis.min(2)]
+}
+
+/// A drill bit's size in `system`: millimetres, or inches in 64ths as bits are marked
+/// ("11/64\"").
+fn bit(mm: f64, system: mk_units::system::System) -> String {
+    match system {
+        mk_units::system::System::Metric => mk_units::system::show(mm, system),
+        mk_units::system::System::Imperial => {
+            let (mut n, mut d) = ((mm / 25.4 * 64.0).round() as u32, 64);
+            while n % 2 == 0 && d > 1 {
+                n /= 2;
+                d /= 2;
+            }
+            format!("{n}/{d}\"")
+        }
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// A joint's instructions (doc 21 §21.4): `made` between the part `inner` and the part `outer`
+/// where they touch along `c`, every size in `system`, every place measured from a part's near
+/// side ([`near_side`]). The joint's first step is not known yet: the note's `step` is empty.
+pub fn joint_words(
+    made: Made,
+    c: &Contact,
+    inner: &PartBox,
+    outer: &PartBox,
+    system: mk_units::system::System,
+) -> JointNote {
+    let show = |mm: f64| mk_units::system::show(mm, system);
+    let others = [(c.axis + 1) % 3, (c.axis + 2) % 3];
+    let span = |j: usize| c.hi[j] - c.lo[j];
+    let (long, thin) = if span(others[0]) >= span(others[1]) {
+        (others[0], others[1])
+    } else {
+        (others[1], others[0])
+    };
+    let (a, b) = (inner.name.as_str(), outer.name.as_str());
+    let places = joint_places(c);
+    let n = places.len();
+    let from = |part: &PartBox, k: usize| -> Vec<String> {
+        places.iter().map(|q| show(q[k] - part.lo[k])).collect()
+    };
+    let on_inner = format!(
+        "at {} from its {}",
+        and_list(&from(inner, long)),
+        near_side(long)
+    );
+    let on_outer = format!(
+        "{} from its {}, at {} from its {}",
+        show(places[0][thin] - outer.lo[thin]),
+        near_side(thin),
+        and_list(&from(outer, long)),
+        near_side(long)
+    );
+    let underside = if thin == 2 {
+        "underside".to_string()
+    } else {
+        format!("{} face", near_side(thin))
+    };
+    match made {
+        Made::LetIn { depth } => {
+            let kind = c.kind.words().to_lowercase();
+            let mut words = vec![format!(
+                "Cut a {kind} in {b} for {a}: {} wide, {} deep and {} long.",
+                show(span(thin)),
+                show(depth),
+                show(span(long))
+            )];
+            words.push(format!(
+                "Its near edge is {} from {b}'s {}.",
+                show(c.lo[thin] - outer.lo[thin]),
+                near_side(thin)
+            ));
+            let across =
+                c.lo[long] <= outer.lo[long] + TOUCH && c.hi[long] >= outer.hi[long] - TOUCH;
+            words.push(if across {
+                format!("It runs right across {b}.")
+            } else {
+                format!(
+                    "It starts {} from {b}'s {} and stops {} short of the other side.",
+                    show(c.lo[long] - outer.lo[long]),
+                    near_side(long),
+                    show(outer.hi[long] - c.hi[long])
+                )
+            });
+            let length = inner.hi[c.axis] - inner.lo[c.axis] + depth;
+            words.push(format!(
+                "{a} is {} longer to sit in it: {} from end to end.",
+                show(depth),
+                show(length)
+            ));
+            JointNote {
+                step: String::new(),
+                title: format!("{} in {b} for {a}", c.kind.words()),
+                words,
+            }
+        }
+        Made::Dowels { diameter, length } => {
+            let (into_outer, into_inner) = dowel_depths(c, length);
+            JointNote {
+                step: String::new(),
+                title: format!("Dowels from {a} into {b}"),
+                words: vec![
+                    format!(
+                        "Mark {n} places on {a}'s end, centred on its {} thickness, {on_inner}.",
+                        show(span(thin))
+                    ),
+                    format!(
+                        "Drill each {} across and {} deep into {a}'s end.",
+                        bit(diameter, system),
+                        show(into_inner)
+                    ),
+                    format!(
+                        "Drill {b}'s face {} deep at the same places: {on_outer}.",
+                        show(into_outer)
+                    ),
+                    format!(
+                        "Glue {n} dowels {} into {a}, then bring the parts together.",
+                        by(&show(diameter), &show(length))
+                    ),
+                ],
+            }
+        }
+        Made::Screws { screw, length } => JointNote {
+            step: String::new(),
+            title: format!("Screws through {b} into {a}"),
+            words: vec![
+                format!("Mark {n} places on {b}'s outside face: {on_outer}."),
+                format!(
+                    "Drill each {} right through {b} and countersink it {} across, from the \
+                     outside.",
+                    bit(screw.clearance, system),
+                    bit(screw.head, system)
+                ),
+                format!(
+                    "Hold {a} in place and drill {} pilots {} deep into its end through the holes.",
+                    bit(screw.pilot, system),
+                    show(length - c.thick)
+                ),
+                format!("Drive {n} wood screws {}.", by(screw.name, &show(length))),
+            ],
+        },
+        Made::Pockets { length } => JointNote {
+            step: String::new(),
+            title: format!("Pocket screws from {a} into {b}"),
+            words: vec![
+                format!("Set the pocket-hole jig for {} stock.", show(span(thin))),
+                format!("Drill {n} pockets in {a}'s {underside} at its end, {on_inner}."),
+                format!(
+                    "Clamp {a} to {b} and drive {n} pocket screws {} long.",
+                    show(length)
+                ),
+            ],
+        },
+        Made::Cams { from_end } => {
+            let k = cams(c, inner, from_end).ok();
+            let housing = k.as_ref().map_or(0.0, |k| k.housing_depth);
+            let bolt = k.as_ref().map_or(CAM_BOLT_DEPTH, |k| k.bolt_depth);
+            JointNote {
+                step: String::new(),
+                title: format!("Cam locks in {a}, bolted into {b}"),
+                words: vec![
+                    format!(
+                        "Drill {n} cam housings {CAM_HOUSING} mm across and {} deep in {a}'s \
+                         {underside}, their middles {} from its end, {on_inner}.",
+                        show(housing),
+                        show(from_end)
+                    ),
+                    format!(
+                        "Drill an {CAM_BOLT_WAY} mm hole into {a}'s end at each place, at the \
+                         middle of its thickness, {} deep, into the housing.",
+                        show(from_end)
+                    ),
+                    format!(
+                        "Drill {CAM_BOLT_HOLE} mm holes {} deep in {b}'s face at the same places \
+                         ({on_outer}) and screw the bolts in.",
+                        show(bolt)
+                    ),
+                    format!("Fit {a} over the bolts, drop the cams in and turn them to lock."),
+                ],
+            }
+        }
+    }
+}
+
+/// The joints' instructions as a project entry ([`JOINTS_ENTRY`]).
+pub fn joints_json(notes: &[JointNote]) -> Vec<u8> {
+    let joints: Vec<Value> = notes
+        .iter()
+        .map(|n| serde_json::json!({ "step": n.step, "title": n.title, "words": n.words }))
+        .collect();
+    serde_json::to_vec_pretty(&serde_json::json!({ "version": 1, "joints": joints }))
+        .unwrap_or_default()
+}
+
+/// The joints' instructions from a project entry; none from one that cannot be read.
+pub fn read_joints(bytes: &[u8]) -> Vec<JointNote> {
+    let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    let text = |j: &Value, k: &str| j.get(k).and_then(Value::as_str).map(str::to_string);
+    v.get("joints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|j| {
+            Some(JointNote {
+                step: text(j, "step")?,
+                title: text(j, "title")?,
+                words: j
+                    .get("words")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|w| w.as_str().map(str::to_string))
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 /// What pocket screws are called, as an undo step and a panel heading.
@@ -4077,8 +4400,15 @@ mod tests {
             "{named:?}"
         );
         assert!(named.contains(&"Dowel hole 2".to_string()), "{named:?}");
+        let joints = d.joints();
+        assert_eq!(joints.len(), 1, "the joint's instructions are kept");
+        assert_eq!(
+            joints[0].step, "Dowel (8 \u{d7} 30 mm)",
+            "by its first step"
+        );
         d.roll_to(Some(before)).expect("rolls back");
         assert!(d.hardware().is_empty(), "{:?}", d.hardware());
+        assert!(d.joints().is_empty(), "rolled back: no instructions for it");
     }
 
     /// Three 4 mm screws 45 mm long through an 18 mm side into the end of a shelf: each a 4.5 mm
@@ -4313,6 +4643,70 @@ mod tests {
         let on_side = d.on_screen(rect, (9.0, 0.0, 320.0)).expect("seen");
         assert_eq!(d.body_at(rect, on_side), Some(side));
         assert_eq!(d.body_at(rect, pos2(5.0, 5.0)), None);
+    }
+
+    /// A joint's instructions in a maker's words, worked out by hand for the 400 x 300 x 18 mm
+    /// shelf against the 18 mm side, 200 mm up: every distance from an edge a rule can be put to.
+    #[test]
+    fn a_joint_is_said_in_a_makers_words_with_its_measurements() {
+        use mk_units::system::System;
+        let side = PartBox {
+            name: "Side".into(),
+            lo: [-9.0, -150.0, 0.0],
+            hi: [9.0, 150.0, 400.0],
+        };
+        let shelf = PartBox {
+            name: "Shelf".into(),
+            lo: [9.0, -150.0, 200.0],
+            hi: [409.0, 150.0, 218.0],
+        };
+        let c = contact(&shelf, &side).expect("touching");
+        let dado = joint_words(
+            Made::LetIn { depth: 6.0 },
+            &c,
+            &shelf,
+            &side,
+            System::Metric,
+        );
+        assert_eq!(dado.title, "Dado in Side for Shelf");
+        assert_eq!(
+            dado.words,
+            [
+                "Cut a dado in Side for Shelf: 18 mm wide, 6 mm deep and 300 mm long.",
+                "Its near edge is 200 mm from Side's bottom.",
+                "It runs right across Side.",
+                "Shelf is 6 mm longer to sit in it: 406 mm from end to end."
+            ]
+        );
+        let made = Made::Dowels {
+            diameter: 8.0,
+            length: 30.0,
+        };
+        let dowels = joint_words(made, &c, &shelf, &side, System::Metric);
+        assert_eq!(
+            dowels.words,
+            [
+                "Mark 3 places on Shelf's end, centred on its 18 mm thickness, at 25 mm, 150 mm \
+                 and 275 mm from its front.",
+                "Drill each 8 mm across and 18 mm deep into Shelf's end.",
+                "Drill Side's face 12 mm deep at the same places: 209 mm from its bottom, at \
+                 25 mm, 150 mm and 275 mm from its front.",
+                "Glue 3 dowels 8 \u{d7} 30 mm into Shelf, then bring the parts together."
+            ]
+        );
+        let made = Made::Screws {
+            screw: WOOD_SCREWS[5],
+            length: 44.45,
+        };
+        let inches = joint_words(made, &c, &shelf, &side, System::Imperial);
+        assert!(
+            inches.words[1].starts_with("Drill each 11/64\" right through Side"),
+            "{:?}",
+            inches.words
+        );
+        let back = read_joints(&joints_json(&[dado.clone(), dowels.clone()]));
+        assert_eq!(back, [dado, dowels], "kept in the project and read back");
+        assert!(read_joints(b"not json").is_empty());
     }
 
     /// A bevel 2 mm back round the board's top takes off what a 45-degree chamfer does, exactly:

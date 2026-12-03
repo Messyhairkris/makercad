@@ -1195,6 +1195,9 @@ pub struct StockCut {
     /// The hardware the design's joints take, each kind and size with how many for one of the
     /// design ([`crate::design::Design::hardware`]).
     pub hardware: Vec<(String, usize)>,
+    /// The design's joints, each with its instructions in a maker's words
+    /// ([`crate::design::Design::joints`]).
+    pub joints: Vec<crate::design::JointNote>,
 }
 
 impl StockCut {
@@ -1225,6 +1228,7 @@ impl StockCut {
             copies_text: None,
             saws: Vec::new(),
             hardware: Vec::new(),
+            joints: Vec::new(),
             saw: None,
             done: None,
             confirming: false,
@@ -1811,6 +1815,10 @@ pub fn show(
                             action = Some(a);
                         }
                     });
+                    if !cut.joints.is_empty() {
+                        ui.add_space(10.0);
+                        card(ui, p, |ui| joints(ui, cut, p));
+                    }
                     ui.add_space(10.0);
                     card(ui, p, |ui| chosen = parts_table(ui, cut, p));
                 });
@@ -1819,6 +1827,31 @@ pub fn show(
         cut.choose(&part, choice);
     }
     action
+}
+
+/// How it goes together (doc 21 §21.4): each joint and its steps, in a maker's words, every
+/// distance from an edge a rule can be put to.
+fn joints(ui: &mut Ui, cut: &StockCut, p: &Palette) {
+    heading(ui, p, "How it goes together");
+    muted(
+        ui,
+        p,
+        "Each joint after the parts are cut, every distance from the edge it names.",
+    );
+    for joint in &cut.joints {
+        ui.add_space(6.0);
+        ui.label(RichText::new(&joint.title).size(13.0).strong().color(p.ink));
+        for (i, words) in joint.words.iter().enumerate() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{}. {words}", i + 1))
+                        .size(13.0)
+                        .color(p.ink),
+                )
+                .wrap(),
+            );
+        }
+    }
 }
 
 fn heading(ui: &mut Ui, p: &Palette, text: &str) {

@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MakerCAD Test Pass — Friday 4 December</title>
+<style>
+/* Deliberately no web fonts and no network of any kind: this file has to
+   work with the machine offline, because a hosted version drops typing
+   when it reconnects. Everything here is local. */
+:root{
+  --ground:#f6f8fa; --panel:#fff; --panel-2:#eef2f6;
+  --ink:#1a1e23; --muted:#5d6b79; --faint:#8b97a4;
+  --rule:#dde3ea; --rule-strong:#c4cdd7; --accent:#33556f;
+  --ok:#2f7d55; --warn:#b3761f; --na:#7d8894;
+  --live:#c0392b; --busy:#e5a33f; --idle:#9aa5b1;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --ground:#14171b; --panel:#1b1f25; --panel-2:#22272e;
+    --ink:#e3e8ed; --muted:#9aa6b3; --faint:#6f7c8a;
+    --rule:#2a3038; --rule-strong:#3a424c; --accent:#8fb3ce;
+    --ok:#5aae7d; --warn:#d8a049; --na:#8a95a1;
+  }
+}
+*{box-sizing:border-box}
+body{background:var(--ground);color:var(--ink);margin:0;padding:0 20px 90px;
+     font:16px/1.6 Georgia,"Times New Roman",serif}
+.wrap{max-width:900px;margin:0 auto}
+h1,h2,.ui,button{font-family:"Segoe UI",system-ui,sans-serif}
+code,.mono{font-family:Consolas,"Courier New",monospace}
+
+header{padding:34px 0 18px;border-bottom:2px solid var(--ink)}
+.eyebrow{font:600 11px/1 "Segoe UI",sans-serif;letter-spacing:.14em;
+         text-transform:uppercase;color:var(--muted);
+         display:flex;gap:10px;align-items:center}
+.lamp{width:9px;height:9px;border-radius:50%;display:inline-block}
+h1{font-size:34px;margin:10px 0 6px;letter-spacing:-.02em}
+.lede{color:var(--muted);max-width:62ch;margin:0}
+
+.bar-wrap{position:sticky;top:0;z-index:9;background:var(--ground);
+          padding:11px 0;border-bottom:1px solid var(--rule);
+          display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.bar{flex:1 1 200px;height:8px;border-radius:99px;background:var(--panel-2);
+     display:flex;overflow:hidden;min-width:170px}
+.bar span{height:100%}
+.tally{font:500 12.5px "Segoe UI",sans-serif;color:var(--muted);
+       display:inline-flex;gap:6px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%}
+.saved{margin-left:auto;font:11.5px Consolas,monospace;color:var(--faint)}
+
+section{margin:34px 0 0}
+.shead{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.snum{font:500 13px Consolas,monospace;color:var(--accent)}
+h2{font-size:20px;margin:0}
+.stime{font:500 12px "Segoe UI",sans-serif;color:var(--faint);margin-left:auto}
+.snote{color:var(--muted);font-size:15px;margin:4px 0 14px;max-width:64ch}
+
+.item{background:var(--panel);border:1px solid var(--rule);border-radius:7px;
+      padding:12px 14px;margin-bottom:9px;display:grid;gap:8px;
+      grid-template-columns:1fr auto;align-items:start}
+.item[data-s="ok"]{border-left:3px solid var(--ok)}
+.item[data-s="warn"]{border-left:3px solid var(--warn);background:var(--panel-2)}
+.item[data-s="na"]{border-left:3px solid var(--na);opacity:.7}
+.what b{font:600 15px "Segoe UI",sans-serif;display:block;margin-bottom:2px}
+.what p{margin:2px 0 0;font-size:14.5px;color:var(--muted)}
+.expect{margin-top:6px;padding:7px 9px;border-radius:5px;background:var(--panel-2);
+        font:13.5px Consolas,monospace;white-space:pre-wrap;overflow-x:auto}
+.new{display:inline-block;font:600 11px "Segoe UI",sans-serif;letter-spacing:.05em;
+     text-transform:uppercase;color:var(--live);border:1px solid var(--live);
+     border-radius:4px;padding:1px 6px;margin-left:8px;vertical-align:2px}
+.picks{display:flex;gap:5px}
+button.pick{font:500 12px "Segoe UI",sans-serif;border:1px solid var(--rule-strong);
+      background:transparent;color:var(--muted);border-radius:5px;
+      padding:5px 9px;cursor:pointer;white-space:nowrap}
+button.pick:hover{border-color:var(--accent);color:var(--ink)}
+button.pick[aria-pressed=true][data-v=ok]{background:var(--ok);border-color:var(--ok);color:#fff}
+button.pick[aria-pressed=true][data-v=warn]{background:var(--warn);border-color:var(--warn);color:#fff}
+button.pick[aria-pressed=true][data-v=na]{background:var(--na);border-color:var(--na);color:#fff}
+.note{grid-column:1/-1}
+textarea{width:100%;min-height:38px;padding:8px 10px;border-radius:5px;
+         border:1px solid var(--rule);background:var(--panel-2);color:var(--ink);
+         font:14px "Segoe UI",sans-serif;line-height:1.45;resize:vertical}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;background:var(--panel)}
+
+/* Final notes — the catch-all. Prompts are listed because a blank box gets
+   a blank answer, and this section is usually the most useful in the pass. */
+.final{background:var(--panel);border:1px solid var(--rule-strong);border-radius:7px;
+       padding:16px 18px;margin-top:12px}
+.final .prompts{margin:0 0 14px;padding-left:20px;color:var(--muted);font-size:14.5px}
+.final .prompts li{margin:3px 0}
+.final label{display:block;font:600 13.5px "Segoe UI",sans-serif;margin:14px 0 5px}
+.final label:first-of-type{margin-top:0}
+
+.tools{position:fixed;right:18px;bottom:18px;display:flex;gap:8px;z-index:20}
+.tools button{font:600 13px "Segoe UI",sans-serif;padding:9px 14px;border-radius:7px;
+   border:1px solid var(--rule-strong);background:var(--panel);color:var(--ink);
+   cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.tools button:hover{border-color:var(--accent)}
+#out{position:fixed;inset:6% 8%;background:var(--panel);border:1px solid var(--rule-strong);
+     border-radius:9px;padding:16px;z-index:30;display:none;flex-direction:column;gap:10px;
+     box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#out textarea{flex:1;font:13px Consolas,monospace;min-height:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">
+    <span class="lamp" style="background:var(--live)"></span>
+    <span class="lamp" style="background:var(--busy)"></span>
+    <span class="lamp" style="background:var(--idle)"></span>
+    <span>MakerCAD · local copy · nothing leaves this machine</span>
+  </div>
+  <h1>Test Pass: modelling, Stock &amp; Cut and joinery</h1>
+  <p class="lede">Everything built since the pause-point pass of 23 November: the Design window
+  in doc 19's style, the modelling tools, what a part is made of, Stock &amp; Cut, and Joinery v1,
+  with a few things to try on real wood at the end. Saves to this browser as you type: no
+  network, nothing to lose. <b>Export</b> when you want to send results back.</p>
+</header>
+
+<div class="bar-wrap">
+  <div class="bar" id="bar"></div>
+  <div id="tally"></div>
+  <div class="saved" id="saved">ready</div>
+</div>
+
+<div id="body"></div>
+</div>
+
+<div class="tools">
+  <button onclick="exportAll()">Export findings</button>
+</div>
+
+<div id="out">
+  <b class="ui">Copy this and paste it back into the conversation</b>
+  <textarea id="outText" readonly></textarea>
+  <div style="display:flex;gap:8px">
+    <button onclick="copyOut()">Copy to clipboard</button>
+    <button onclick="document.getElementById('out').style.display='none'">Close</button>
+  </div>
+</div>
+
+<script id="seed" type="application/json">
+{}
+</script>
+
+<script>
+/* Sections: {n, t, time, note, items[]}
+   Item:     {id, t, isnew, d, e}
+     id    stable key — changing it drops that answer from a saved pass
+     t     short title
+     d     what to do (HTML allowed: <b>, <i>, <code>)
+     e     what you should see — concrete and observable, shown in the mono block.
+           Say why it behaves that way when the cause is interesting, and ask a
+           direct question here when you need one answered. */
+const ITEMS = [
+ {n:"00", t:"Getting set up", time:"~10 min",
+  note:"Use the newest test build. Some points change <b>My workshop</b> (“Bought”, “We've cut it”), and “We've cut it” has no undo: try those on lines you add for the test, not on real stock you care about. Every size below is what I measured in the engine or worked out by hand; if the window says something else, the window is wrong or I am, and either is worth a note.",
+  items:[
+   {id:"s_build", t:"Download and open the newest build",
+    d:"From <code>github.com/Messyhairkris/makercad/releases</code>, download the newest <code>makercad-testNN-windows-x64.zip</code>, unzip it to a new folder, and run <code>makercad.exe</code>.",
+    e:"The opening screen in under about 2 s (it was 1.1 to 1.7 s in a debug build). Note NN in the box: it says which commits you are testing."},
+   {id:"s_shelf", t:"Open the side-and-shelf model for the joinery points", isnew:1,
+    d:"Close it. In the unzipped folder, Shift+right-click, “Open in Terminal” (or PowerShell), and run <code>.\\makercad.exe --blank --shelf --fit</code>.",
+    e:"A new design: an upright side 18 x 300 x 400 mm (Body1) and a shelf 400 x 300 x 18 mm (Body2) against it, 200 mm up, on the bench, Sancho beside them. The joinery sections start from this."}
+  ]},
+ {n:"01", t:"The Design window", time:"~10 min",
+  note:"Doc 19's shell: one home per idea, one accent per screen. These were built after the last pass and have only been seen in screenshots.",
+  items:[
+   {id:"w_ribbon", t:"The ribbon's groups", isnew:1,
+    d:"Look along the row of tool icons under the tabs. Hover each one.",
+    e:"Five groups: SKETCH, CREATE, MODIFY, JOIN (five icons: Dado or rabbet, Dowels, Screws, Pocket screws, Cam locks), CHOOSE. Each hover names the tool (and its key, where it has one). The three joint icons drawn this week (screw, pocket, cam) should read as what they are at that size: say if one does not."},
+   {id:"w_search", t:"Command search finds the joints", isnew:1,
+    d:"Press Ctrl+K and type each of: <code>dowel</code>, <code>butt joint</code>, <code>pocket screw</code>, <code>flat pack</code>, <code>put a hole for a screw</code>.",
+    e:"First result: Dowels; Screws; Pocket screws; Cam locks; Drill a hole (the last one must not be a joint)."},
+   {id:"w_mouse", t:"Turning, moving and fitting the view",
+    d:"Drag on empty space, middle-drag (or Shift+right-drag), scroll, then double-click. Click the view cube's Top and Front.",
+    e:"Drag turns, middle-drag moves, scroll zooms toward the pointer, double-click fits the whole model. The cube jumps to that view."},
+   {id:"w_looks", t:"The three looks",
+    d:"Switch through the looks (the look menu, top right) and back.",
+    e:"Every icon, mark and leader reads in each look; marks over the model have a light halo so they stay legible on a pale part."}
+  ]},
+ {n:"02", t:"Modelling", time:"~20 min",
+  note:"Each tool is a task panel, each run is one undo step named in a maker's words, and every size becomes a named size that “Change a size” changes later. Start these from a fresh <code>.\\makercad.exe --blank</code>.",
+  items:[
+   {id:"m_outline", t:"Outline, typed and dragged",
+    d:"Draw the outline: type 300 and 200, Enter. Undo. Then drag one on the grid instead.",
+    e:"A 300 x 200 mm rectangle around the origin; Undo takes it away in one step; the dragged one snaps to the grid."},
+   {id:"m_solid", t:"Make it solid, then change a size",
+    d:"Make it solid at 18 mm. Open “Change a size”, set the width to 320, Enter.",
+    e:"An 18 mm board; it grows to 320 mm in place, one undo step."},
+   {id:"m_hole", t:"A screw hole that stops short",
+    d:"Drill a hole: pick M4, choose “Stops short”, depth 10, click a spot on the top, Enter.",
+    e:"The diameter fills in as the clearance hole for M4 (ISO 273 normal fit), a flat-bottomed hole 10 mm deep where you clicked."},
+   {id:"m_round", t:"Round over and bevel",
+    d:"Round over the top edges at 3 mm. Then Bevel: “The ones I click”, click two edges, 2 mm, Enter.",
+    e:"The edges shown heavy with “3 mm” on a leader before Enter; after, a “rounded over” and a “bevelled” step on the timeline with their icons."},
+   {id:"m_side", t:"Drawing on a part's side",
+    d:"Draw a circle with the panel's “Draw on” set to the part's front, 20 mm across, then make it solid with “Make it” set to “Cut into the part”, 5 mm.",
+    e:"The circle on the front face, not the bench; the cut goes into the part."},
+   {id:"m_timeline", t:"Rolling the timeline back",
+    d:"Drag the timeline's marker back before the hole, then click “Play to the end”.",
+    e:"Back: the hole is gone and the later steps are dimmed, “Rolled back: N of M steps”. Play to the end: everything back as it was."},
+   {id:"m_marking", t:"Right-click menus",
+    d:"Right-click on an edge, on a corner, on the top face, and on empty space.",
+    e:"Four different menus. The edge's says “An edge, 320 mm long” (or its length) with “Round this edge” and “Bevel this edge”; the corner's “A corner where 3 edges meet”."}
+  ]},
+ {n:"03", t:"What it's made of, and My workshop", time:"~10 min",
+  items:[
+   {id:"k_material", t:"Pick a material and see the weight",
+    d:"Open “What it's made of”, pick birch plywood.",
+    e:"The part takes the look and the hatch at once, and the panel shows its weight before you press Enter (about 0.6 to 0.7 g/cm³ times the volume)."},
+   {id:"k_line", t:"Add a stock line with a photo",
+    d:"Open My workshop, add <code>2 full sheets 3/4 ply</code> (the form its tests use), then try a metric one the way you would say it, e.g. <code>3 sheets 18mm birch ply 2440 x 1220</code>. Drop a photo of a board on the window, add a price.",
+    e:"Each a line with its kind guessed, its size and weight worked out, the photo as its card picture, the price kept with where and when. Say exactly what you typed for the metric line and what it made of it: that form is not in the tests."}
+  ]},
+ {n:"04", t:"Stock & Cut", time:"~20 min",
+  note:"Built 1 to 2 December. Try it on the shelf model and on a design of your own. “Bought” and “We've cut it” change My workshop.",
+  items:[
+   {id:"c_bind", t:"Parts bound to what you have",
+    d:"Set both parts of the side-and-shelf model to birch plywood (What it's made of), make sure My workshop has an 18 mm sheet, and open the Stock & Cut tab.",
+    e:"Both parts cut from the sheet, laid out to scale with the saw's cuts dark and offcuts worth keeping shaded; the meter in the status bar; anything short on the shopping list. If they say “Buy it” instead, note the sheet line: a 3/4 in (19 mm) sheet may not count as 18 mm."},
+   {id:"c_saw", t:"Cut with your saw",
+    d:"Choose a saw in “Cut with” (add one to My workshop first if there is none).",
+    e:"The cuts are laid out again with that saw's kerf (a table saw 3.2 mm, a circular saw 2.4 mm, a jigsaw 1.5 mm)."},
+   {id:"c_many", t:"How many",
+    d:"Click “How many?” and make 2.",
+    e:"Every part twice in the layout, and the shopping list and the hardware for the joints doubled."},
+   {id:"c_print", t:"Print the cut list", isnew:1,
+    d:"Click “Print the cut list”, then print it on paper at 100%.",
+    e:"A PDF opens: title, saw, the boards and sheets drawn to scale with the parts named on them, the parts table, what to buy, and (after section 05) the joints' hardware and “How it goes together”. Readable on paper?"},
+   {id:"c_cut", t:"We've cut it (changes My workshop)",
+    d:"On a test line, click “We've cut it” and say yes.",
+    e:"It asks first. Then the boards or sheets used come off the rack and each offcut kept goes on as a line of its own, rounded down."}
+  ]},
+ {n:"05", t:"Joinery: the six joints", time:"~30 min",
+  note:"All six of doc 21's joints were built on 2 December, each measured against the engine's exact volumes. Use <code>--blank --shelf --fit</code> for each, or Undo between them. The parts are Body1 (the side) and Body2 (the shelf).",
+  items:[
+   {id:"j_dado", t:"Dado", isnew:1,
+    d:"Click the first Join icon (Dado or rabbet).",
+    e:"“A dado in Body1 for Body2.”, depth 6 mm, the groove drawn where it will be cut with “6 mm dado” on a leader. Enter: one undo step “Dado”; on Stock & Cut the shelf is 406 mm long."},
+   {id:"j_rabbet", t:"Rabbet instead",
+    d:"Run <code>.\\makercad.exe --blank --fit</code>, draw the side, then a shelf touching its edge (or skip if that is awkward: say so).",
+    e:"Where the shelf meets the side at its edge the panel says rabbet, with a depth of half the side (9 mm)."},
+   {id:"j_dowels", t:"Dowels", isnew:1,
+    d:"Undo the dado. Click Dowels.",
+    e:"“3 dowels where Body2 meets Body1, 125 mm apart.”, 8 mm x 30 mm, three dowels drawn across the joint with “3 x 8 mm dowels”. Enter: one step “Dowels”; six new steps on the timeline named “Dowel (8 x 30 mm)”, “Dowel hole” and so on."},
+   {id:"j_screws", t:"Screws (a butt joint)", isnew:1,
+    d:"Undo. Click Screws. Try each screw size.",
+    e:"“3 screws through Body1 into Body2, 125 mm apart.”, 4 mm and 45 mm to start; under the sizes: “Through a 4.5 mm hole countersunk 8 mm across, into a 2.5 mm pilot.” A screw of 18 mm is refused: it would not reach."},
+   {id:"j_pockets", t:"Pocket screws", isnew:1,
+    d:"Undo. Click Pocket screws. Then type 63 mm.",
+    e:"“3 pockets in Body2, screwed into Body1”, 32 mm screws to start; each drawn from the pocket's mouth through into the side. 63 mm is refused: too long for an 18 mm part. Note: the mouths are on the shelf's underside, but the preview draws over the model, so from above they look as if they sit on top."},
+   {id:"j_cams", t:"Cam locks", isnew:1,
+    d:"Undo. Click Cam locks. Then type 5 mm.",
+    e:"“3 cam locks in Body2, bolted into Body1”, 34 mm from the end, a ring where each housing goes. 5 mm is refused: the cam would break out of the end."},
+   {id:"j_click", t:"Picking the parts by clicking them", isnew:1,
+    d:"With any joint's panel open, click the side, then the shelf; then the shelf, then the side.",
+    e:"The panel says which chooser the next click sets. Side then shelf: “let Body2 into Body1 instead” (the wrong way round). Shelf then side: the joint as before."},
+   {id:"j_tools", t:"Which of your tools make it", isnew:1,
+    d:"Add a router and a drill driver to My workshop (no dowel jig), then open Dado or rabbet, then Dowels.",
+    e:"Dado: “With your router.” Dowels: “Needs a dowel jig: not in My workshop yet.” With no tools listed at all, the line is not shown."},
+   {id:"j_inches", t:"An inch project", isnew:1,
+    d:"Click “in” in the status bar, then open Dowels, Screws and Dado again.",
+    e:"Sizes in inches: dowels 5/16″ x 1 1/4″ (the 18 mm shelf takes a 5/16″ dowel), screws #8 x 1 3/4″ with the holes as drill bits are marked (11/64″, 3/32″), dado 3/16″ deep."}
+  ]},
+ {n:"06", t:"What the joints add to Stock & Cut", time:"~10 min",
+  note:"New since the last screenshots: the hardware is counted from the design's own steps, and each joint writes its instructions with every measurement when it is made.",
+  items:[
+   {id:"h_list", t:"The hardware on the shopping list", isnew:1,
+    d:"Make the dowels, then open Stock & Cut and look under “To buy”.",
+    e:"“For the joints: 3 dowels, 8 x 30 mm”. Undo the dowels: the line goes. Roll the timeline back before them: it goes too."},
+   {id:"h_words", t:"How it goes together", isnew:1,
+    d:"With the dowels made, look for “How it goes together” on the Stock & Cut page, then print the cut list again.",
+    e:"Dowels from Body2 into Body1: 1. Mark 3 places on Body2's end, centred on its 18 mm thickness, at 25 mm, 150 mm and 275 mm from its front. 2. Drill each 8 mm across and 18 mm deep into Body2's end. 3. Drill Body1's face 12 mm deep at the same places: 209 mm from its bottom, at 25 mm, 150 mm and 275 mm from its front. 4. Glue 3 dowels 8 x 30 mm into Body2, then bring the parts together. The same on paper, long steps wrapped."},
+   {id:"h_save", t:"Kept with the project", isnew:1,
+    d:"Save the project (Ctrl+S), close it, open it again from the opening screen, and look at Stock & Cut.",
+    e:"The same hardware and the same instructions."}
+  ]},
+ {n:"07", t:"On real wood", time:"~1 h, optional",
+  note:"The only way to know the instructions are right is to follow them. Any 18 mm sheet offcuts will do: a “side” at least 300 mm wide and a “shelf” 300 mm wide (any length). If yours are another size, draw them in MakerCAD at their real sizes first, if you can, and use its numbers instead of mine.",
+  items:[
+   {id:"p_dowels", t:"Dowel the shelf to the side by the printed steps", isnew:1,
+    d:"Follow the printed “Dowels” steps exactly: marks, 8 mm holes 18 mm into the shelf's end, 12 mm into the side's face 209 mm up (or wherever your side meets the shelf), dowels in.",
+    e:"The parts come together flush and square, the shelf at the height the model says. Did any step leave you guessing (which face is the front, where 209 mm is measured from)?"},
+   {id:"p_screws", t:"Or screw them, by the printed steps",
+    d:"Follow the “Screws” steps: 4.5 mm clearance holes through the side, countersunk, 2.5 mm pilots 27 mm into the shelf's end, 4 x 45 mm screws.",
+    e:"Heads sit flush, no split end grain, the screws hold. Was 45 mm right for your stock?"},
+   {id:"p_cuts", t:"Cut a board by the printed cut list", isnew:1,
+    d:"For a design with a few parts, cut them from one board in the order and places the cut list shows.",
+    e:"Every part fits where the list says, with the kerf allowed for; the offcut it calls “keep” is the length it says."}
+  ]},
+ {n:"08", t:"Your call", time:"~5 min",
+  note:"Decisions only you can make, with the numbers. Write the answer in the note box.",
+  items:[
+   {id:"q_disk", t:"Room for the Crew to work (done 3 December)",
+    d:"You said yes: the two old Crew build caches in <code>pa-work</code> (1.6 GB), 44 old drafting worktrees (1.3 GB) and an old cache in the Crew's <code>runs</code> (0.3 GB) are gone, and C: went from 2.2 to 5.3 GB free, just over the drafting lane's 5 GB. One worktree is left: Windows refused to delete its <code>pytest-tmp</code> folder. Still large and untouched: <code>ATLAS-api-harness\\runs</code> (4.1 GB) and the older <code>makercad_v5</code> folder (4.8 GB).",
+    e:"Anything else you want gone before the SSD arrives? (5.3 GB is a thin margin: a full app build can push it under 5 for a while.)"},
+   {id:"q_deepak", t:"Deepak as a drafter",
+    d:"You asked for Gordon and Deepak to create the campaigns. Deepak is not yet an approved PA in <code>crew/personnel.json</code> (pa.approved and pa.scopes), so <code>pa_build.py</code> refuses him; the wave 10 specs have Gordon drafting both modules and Deepak testing them.",
+    e:"Approve Deepak as a PA (I add him with Gordon's settings and his own model), or keep Gordon drafting?"},
+   {id:"q_groove", t:"A capability for grooves",
+    d:"The taxonomy has no cut.groove (doc 21 named one): a groove counts as made with a router, or a saw and chisels together.",
+    e:"Add a groove capability to the contract, or leave it as it is?"},
+   {id:"q_pockets", t:"Which face the pockets go in",
+    d:"Pockets always go in the let-in part's lower face (a shelf's underside).",
+    e:"Let the maker choose the face, or is the underside right for now?"},
+   {id:"q_hardware", t:"Hardware in My workshop",
+    d:"Screws, dowels and cams are on the shopping list but My workshop cannot hold them yet, so a box of screws on the shelf is not taken off the list. Doc 20 §20.6 already plans a “Hardware” form (gauge, length, head, counted each).",
+    e:"Build that form next, or something else first?"}
+  ]}
+];
+
+/* Final notes prompts — edit freely, but keep them as questions. */
+const FINAL = [
+  {id:"f_obs",   label:"Observations",
+   ph:"Anything at all.",
+   prompts:["Anything you noticed that none of the questions above asked about?",
+            "Anything that felt slow, awkward, confusing, or ugly?",
+            "Anything that worked better than you expected?",
+            "Did you do anything the instructions did not cover?"]},
+  {id:"f_first", label:"If you could only fix one thing", ph:"The one that mattered most."},
+  {id:"f_env",   label:"Anything about your setup worth knowing",
+   ph:"Browser, machine, screen size, what else was running."}
+];
+
+const KEY = "makercad-test-pass-2026-12-04-v1";
+const ALL = ITEMS.flatMap(s => s.items.map(i => i.id));
+let state = {};
+try {
+  const saved = localStorage.getItem(KEY);
+  state = saved ? JSON.parse(saved)
+                : JSON.parse(document.getElementById("seed").textContent);
+} catch (e) {
+  try { state = JSON.parse(document.getElementById("seed").textContent); }
+  catch (e2) { state = {}; }
+}
+
+function esc(s){ return String(s==null?"":s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+function save(msg){
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    document.getElementById("saved").textContent =
+      msg || ("saved " + new Date().toLocaleTimeString());
+  } catch (e) {
+    document.getElementById("saved").textContent =
+      "NOT SAVED - browser storage blocked. Use Export before closing.";
+  }
+}
+
+function render(){
+  let h = "";
+  for (const sec of ITEMS){
+    h += '<section><div class="shead"><span class="snum">' + sec.n + '</span>'
+       + '<h2>' + esc(sec.t) + '</h2>'
+       + (sec.time ? '<span class="stime">' + esc(sec.time) + '</span>' : '')
+       + '</div>'
+       + (sec.note ? '<p class="snote">' + sec.note + '</p>' : '');
+    for (const it of sec.items){
+      const st = state[it.id] || {};
+      h += '<div class="item" data-s="' + esc(st.s || "") + '">'
+         + '<div class="what"><b>' + esc(it.t)
+         + (it.isnew ? '<span class="new">new</span>' : '') + '</b>'
+         + (it.d ? '<p>' + it.d + '</p>' : '')
+         + (it.e ? '<div class="expect">' + esc(it.e) + '</div>' : '')
+         + '</div><div class="picks">'
+         + ["ok","warn","na"].map(v =>
+             '<button class="pick" data-v="' + v + '" data-id="' + it.id + '" '
+             + 'aria-pressed="' + (st.s === v) + '">'
+             + (v === "ok" ? "OK" : v === "warn" ? "Needs work" : "n/a")
+             + '</button>').join("")
+         + '</div><div class="note"><textarea data-id="' + it.id
+         + '" placeholder="What happened?">' + esc(st.n || "") + '</textarea></div></div>';
+    }
+    h += '</section>';
+  }
+
+  h += '<section><div class="shead"><span class="snum">' + String(ITEMS.length).padStart(2,"0")
+     + '</span><h2>Final notes</h2></div>'
+     + '<p class="snote">The questions above cannot cover everything. This is where the '
+     + 'rest goes — it is usually the most useful part of the pass.</p><div class="final">';
+  for (const f of FINAL){
+    const st = state[f.id] || {};
+    if (f.prompts) h += '<ul class="prompts">' + f.prompts.map(p => '<li>' + esc(p) + '</li>').join("") + '</ul>';
+    h += '<label for="' + f.id + '">' + esc(f.label) + '</label>'
+       + '<textarea id="' + f.id + '" data-id="' + f.id + '" placeholder="' + esc(f.ph || "")
+       + '">' + esc(st.n || "") + '</textarea>';
+  }
+  h += '</div></section>';
+
+  document.getElementById("body").innerHTML = h;
+  for (const ta of document.querySelectorAll("textarea[data-id]")) grow(ta);
+  paint();
+}
+
+function grow(ta){ ta.style.height="auto"; ta.style.height=Math.max(38,ta.scrollHeight)+"px"; }
+
+function paint(){
+  let ok=0, warn=0, na=0;
+  for (const id of ALL){
+    const v = (state[id]||{}).s;
+    if (v==="ok") ok++; else if (v==="warn") warn++; else if (v==="na") na++;
+  }
+  const total = ALL.length, pc = v => (v/total*100).toFixed(2)+"%";
+  document.getElementById("bar").innerHTML =
+      '<span style="width:'+pc(ok)+';background:var(--ok)"></span>'
+    + '<span style="width:'+pc(warn)+';background:var(--warn)"></span>'
+    + '<span style="width:'+pc(na)+';background:var(--na)"></span>';
+  document.getElementById("tally").innerHTML =
+      '<span class="tally"><i class="dot" style="background:var(--ok)"></i>'+ok+' OK</span> '
+    + '<span class="tally"><i class="dot" style="background:var(--warn)"></i>'+warn+' need work</span> '
+    + '<span class="tally">'+(ok+warn+na)+' / '+total+'</span>';
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button.pick");
+  if (!b) return;
+  const id = b.dataset.id, v = b.dataset.v;
+  const cur = state[id] || {};
+  cur.s = (cur.s === v) ? "" : v;
+  state[id] = cur;
+  const row = b.closest(".item");
+  row.dataset.s = cur.s;
+  for (const p of row.querySelectorAll("button.pick"))
+    p.setAttribute("aria-pressed", String(p.dataset.v === cur.s));
+  paint(); save();
+});
+
+// Save on every keystroke. A hosted version debounced and lost typing when it
+// reconnected; there is no network here, so there is no reason to wait.
+document.addEventListener("input", e => {
+  const ta = e.target.closest("textarea[data-id]");
+  if (!ta) return;
+  const cur = state[ta.dataset.id] || {};
+  cur.n = ta.value;
+  state[ta.dataset.id] = cur;
+  grow(ta); save();
+});
+window.addEventListener("beforeunload", () => save());
+
+function exportAll(){
+  const lines = ["MakerCAD test pass (Friday 4 December) — " + new Date().toLocaleString(), ""];
+  let ok=0, warn=0, na=0;
+  for (const id of ALL){
+    const v = (state[id]||{}).s;
+    if (v==="ok") ok++; else if (v==="warn") warn++; else if (v==="na") na++;
+  }
+  lines.push(ok + " OK · " + warn + " need work · " + na + " n/a · "
+             + (ok+warn+na) + " of " + ALL.length + " answered", "");
+  for (const sec of ITEMS){
+    const rows = sec.items.filter(i => state[i.id] &&
+                 ((state[i.id].s) || (state[i.id].n || "").trim()));
+    if (!rows.length) continue;
+    lines.push("## " + sec.t);
+    for (const it of rows){
+      const st = state[it.id];
+      lines.push("- [" + (st.s || "—") + "] " + it.t);
+      if ((st.n || "").trim()) lines.push("      " + st.n.trim().replace(/\n+/g, " "));
+    }
+    lines.push("");
+  }
+  // Final notes always export, even when every point was skipped — often the
+  // only thing in the pass worth reading.
+  const wrote = FINAL.filter(f => ((state[f.id]||{}).n || "").trim());
+  lines.push("## Final notes");
+  if (!wrote.length) lines.push("(none)");
+  for (const f of wrote) lines.push("- " + f.label + ": " + state[f.id].n.trim().replace(/\n+/g, " "));
+  lines.push("");
+
+  const box = document.getElementById("out");
+  document.getElementById("outText").value = lines.join("\n");
+  box.style.display = "flex";
+}
+
+function copyOut(){
+  const ta = document.getElementById("outText");
+  ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  if (navigator.clipboard) navigator.clipboard.writeText(ta.value).catch(()=>{});
+}
+
+render();
+save("loaded — your previous answers are carried over");
+</script>
+</body>
+</html>

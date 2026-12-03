@@ -72,6 +72,17 @@ from parts that touch"), as are parts that are not boxes on that face.
 - **The build** (P5, doc 10): each joint gives a step from its maker words ("Cut a dado 6 mm deep
   across the side for the shelf"), after the parts are cut and before they are assembled; the step
   says which tool, from the workshop's.
+  *Built 2026-12-02, ahead of the Build environment*: each joint, when it is made, writes its
+  instructions in the project's system (`design::joint_words`), every distance from a side a
+  rule can be put to (a part's front, bottom or left end): "Cut a dado in Side for Shelf: 18 mm
+  wide, 6 mm deep and 300 mm long. Its near edge is 200 mm from Side's bottom. It runs right
+  across Side. Shelf is 6 mm longer to sit in it: 406 mm from end to end."; dowels and screws
+  say where to mark on each part, the bit, the depth into each; pocket screws the jig setting;
+  cam locks the housing, the bolt's way and the bolt's hole. They are kept with the design by
+  the name of the joint's first step (`Design::joint_notes`, `Design::joints`), so a joint
+  undone or rolled back drops out, saved in the project as `project/joints.json`, shown in
+  Stock & Cut under "How it goes together" and printed on the cut list after "To buy". The
+  Build environment (P5) is to take them as its steps, with the tool from the workshop's.
 - **Sancho and the Findings** (later): a dado deeper than half the part, a dowel thicker than half,
   a screw too long for the stock, are facts on the panel and the Findings, never Sancho's speech
   (D32).

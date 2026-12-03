@@ -142,6 +142,28 @@ impl Paper {
         self.text_at(font, size, MARGIN, y, text);
     }
 
+    /// `text` at the left margin, broken at spaces into lines that fit between the margins.
+    fn wrapped(&mut self, font: Name, size: f32, text: &str) {
+        let wide = self.wide();
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && width(&next, size, font) > wide {
+                self.line(font, size, &line);
+                line = word.to_string();
+            } else {
+                line = next;
+            }
+        }
+        if !line.is_empty() {
+            self.line(font, size, &line);
+        }
+    }
+
     /// Space before the next thing.
     fn gap(&mut self, points: f32) {
         self.y -= points;
@@ -349,6 +371,26 @@ pub fn cut_list_pdf(cut: &StockCut, title: &str, day: &str) -> Vec<u8> {
             );
         }
     }
+    // The joints' hardware, and how it goes together (doc 21 §21.4), when there are joints.
+    let hardware = crate::stock_cut::hardware_lines(&cut.hardware, cut.copies);
+    if !hardware.is_empty() {
+        paper.gap(8.0);
+        paper.line(BOLD, 11.0, "For the joints");
+        for line in &hardware {
+            paper.line(BODY, 9.0, line);
+        }
+    }
+    if !cut.joints.is_empty() {
+        paper.gap(8.0);
+        paper.line(BOLD, 11.0, "How it goes together");
+        for joint in &cut.joints {
+            paper.gap(4.0);
+            paper.line(BOLD, 9.5, &joint.title);
+            for (i, words) in joint.words.iter().enumerate() {
+                paper.wrapped(BODY, 9.0, &format!("{}. {words}", i + 1));
+            }
+        }
+    }
     write(paper, title)
 }
 
@@ -459,6 +501,59 @@ mod tests {
         );
         assert!((width("Post 1", 10.0, BODY) - 28.35).abs() < 0.01);
         assert!((width("Post 1", 10.0, MONO) - 36.0).abs() < 0.01);
+    }
+
+    /// With a joint, the cut list prints its hardware and how it goes together, each step's
+    /// words broken into lines that fit between the margins.
+    #[test]
+    fn the_cut_list_says_how_the_joints_go_together() {
+        let mut cut = frame();
+        cut.hardware = vec![("Dowel (3/8\" \u{d7} 1 1/4\")".to_string(), 3)];
+        cut.joints = vec![crate::design::JointNote {
+            step: "Dowel (3/8\" \u{d7} 1 1/4\")".into(),
+            title: "Dowels from Rail 1 into Post 1".into(),
+            words: vec![
+                "Mark 3 places on Rail 1's end, centred on its 1 1/2\" thickness, at 1\", \
+                 1 3/4\" and 2 1/2\" from its front, and then a good many more words so that \
+                 this step cannot fit on one line of the page and has to be broken."
+                    .into(),
+                "Glue 3 dowels in.".into(),
+            ],
+        }];
+        let pdf = cut_list_pdf(&cut, "Dresser frame", "2026-12-02");
+        let text = String::from_utf8_lossy(&pdf);
+        // A line is on the page as a string of its own: written as it is, or, when it holds a
+        // byte past ASCII (the "×"), in hex.
+        let upper = text.to_uppercase();
+        let on_it = |line: &str| {
+            let bytes = winansi(line);
+            let plain = [&b"("[..], &bytes, &b")"[..]].concat();
+            let hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+            pdf.windows(plain.len()).any(|w| w == plain.as_slice())
+                || upper.contains(&format!("<{hex}>"))
+        };
+        for line in [
+            "For the joints",
+            "3 dowels, 3/8\" \u{d7} 1 1/4\"",
+            "How it goes together",
+            "Dowels from Rail 1 into Post 1",
+            "2. Glue 3 dowels in.",
+        ] {
+            assert!(on_it(line), "{line} is not on it");
+        }
+        assert!(
+            text.contains("(1. Mark 3 places"),
+            "the first step starts a line"
+        );
+        let whole = winansi(&format!("(1. {})", cut.joints[0].words[0]));
+        assert!(
+            !pdf.windows(whole.len()).any(|w| w == whole.as_slice()),
+            "the long step is broken into lines"
+        );
+        assert!(
+            text.contains("be broken.)"),
+            "and its last words end a line"
+        );
     }
 
     /// The frame's cut list: one Letter page in an inch project, every board numbered with its

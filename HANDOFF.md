@@ -28,6 +28,10 @@ Plan, Build, Space and Share environments, and the Findings on the real design.
    2026-12-01 and 2026-12-02) and look at `docs/screens/2026-12-02-*.png`: one picture per feature.
 3. **Read doc 19's closing section**, "Where the program stands against this guide": the guide's
    build list, with what is done marked in place.
+4. **The newest test pass** is `docs/test-passes/Test pass - MakerCAD modelling, Stock and Cut,
+   joinery - 2026-12-04.html` (Kris's physical tests on Friday 4 December): open it in a browser,
+   it saves as you type and exports the results as text. Its "Your call" section holds the open
+   decisions.
 
 ## The order of work now
 
@@ -43,8 +47,11 @@ Kris's to design. So the roadmap (doc 14) leads again:
    locks"): all six of doc 21's joints, in the ribbon's Join group. A joint's two parts can be
    picked by clicking them, and each joint's panel says which of My workshop's tools make it.
    The joints' hardware is on Stock & Cut's shopping list, counted from the design's own step
-   names (`Design::hardware`). Next (doc 21 §21.5 step 5): a joint menu sorted by the workshop's
-   tools, hardware kept in My workshop, and each joint as a build step (P5).
+   names (`Design::hardware`), and each joint's instructions, with every measurement, are on
+   the Stock & Cut page and the printed cut list ("How it goes together", `Design::joints`,
+   saved as `project/joints.json`). Next (doc 21 §21.5 step 5): a joint menu sorted by the
+   workshop's tools, hardware kept in My workshop (doc 20 §20.6's "Hardware" form), and the
+   instructions as the Build environment's steps (P5).
 2. The rest of P3: a sheet's offcuts, the 60-part dresser meter timed (< 300 ms on the reference PC),
    manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
    (D39).
@@ -58,7 +65,7 @@ done alongside by the Crew: see below.
 
 | Area | Where | State |
 |---|---|---|
-| The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 252 desktop tests |
+| The window (shell, looks, opening screen, command search, ribbon, status bar, Fusion keys) | `apps/mk-desktop` (`lib.rs`, `shell.rs`, `commands.rs`) | Works. 254 desktop tests |
 | Modelling: outline, circle, shape, make it solid, sizes, hole, round over, bevel, draw on a side | `design.rs` (engine calls), `tools.rs` (task panels) | Works; each is one undo step, every size a named size |
 | Joinery v1 (doc 21): dado or rabbet, dowels, butt screws, pocket screws, cam locks | `design.rs` (`contact`, `joint_places`, `let_in`, `dowels`, `screws`, `WOOD_SCREWS`, `pockets`, `pocket_screws`, `cams`, `cam_locks`), `tools.rs` (`TaskPanel::let_in`, `dowels`, `screws`, `pockets`, `cams`) | Works between two box parts that touch; picked by name or by clicking them. `--shelf` builds a side and a shelf to try them on (`--tool dado|dowels|screws|pockets|cams`). Angled holes use `solid.cylinder`, not `solid.hole` (doc 21 §21.5 step 3). Hardware lines and picking by click are next |
 | Timeline (roll back), browser, marking menus (face, edge, corner, space) | `shell.rs`, `design.rs` | Works |
@@ -105,16 +112,26 @@ kept to be shared later.
 Each is a pure module with no window and no engine, so a contract, a reference and hidden tests can
 judge it (see the `crew-tasking` notes in the ATLAS harness):
 
-- **CSV in and out for stock lines** (doc 20 step 4): read a supplier's or a maker's CSV of boards and
-  sheets into quick-add lines and prices, write the workshop back out; refuse a row it cannot read and
-  say which.
+**Wave 10 is specified (2026-12-02)**, ready to draft: `ATLAS-api-harness/crew/runners/mk_pipeline/wave10.py`
+holds two mk-inventory modules, `lane_a10.ps1` runs each one's drafter (the spec's `pa`), and the
+briefs are in `briefs/`. Kris asked for Gordon and Deepak to create the campaigns; Deepak drafts once
+he is an approved PA in `crew/personnel.json` (until then Gordon drafts both, Deepak tests). The
+drafting lane needs 5 GB free on C: (it had 2.3 GB on 2026-12-02; Kris was asked about clearing old
+Crew build caches, and is weighing an SSD and more memory).
+
+- **A supplier product page to a stock line** (D39, `product_page`, campaign mk-core-35): given a
+  page's HTML (already fetched) and its address, the product's name, price and currency, image
+  (made absolute) and SKU, from JSON-LD, then Open Graph and price meta tags, then the title. No
+  fetching inside the module.
+- **CSV in and out for stock lines** (doc 20 step 4, `stock_csv`, mk-core-36): a supplier's or a
+  maker's CSV of boards and sheets into rows (sizes to mm, fractions and unit words, semicolon
+  exports, quoted fields), each bad row a problem with its line number; the workshop written back
+  out, round-tripping.
 - **QR labels for where things are kept** (doc 20 step 4): a place name to a printable label (QR code
-  and words) as SVG.
-- **Joinery rules** for Joinery v1: given two parts' sizes and a joint (dado, rabbet, pocket screw,
-  dowel, cam lock), the default depth, width, spacing and how each part's length changes, from
-  woodworking rules of thumb, as a table-driven function; the window then runs them as engine steps.
-- **A supplier product page to a stock line** (D39): given a page's HTML (already fetched), its
-  title, size, price and image link, or "not found". No fetching inside the module.
+  and words) as SVG. Not specified yet: a QR encoder in std alone is large; the app may take a
+  permissively licensed crate instead.
+- *Joinery rules*, listed here before, were built in the app instead (doc 21; `tools::let_in_default`,
+  `dowel_default`, `screw_default`, `pocket_default`).
 
 ## Known gaps and risks (honest list)
 
