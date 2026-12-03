@@ -39,6 +39,12 @@ the project's system (D34), and every one can be changed.
 The joint menu lists all six and sorts the ones the workshop's tools can make first, saying why
 ("With your router"), as doc 06 asks; one the tools cannot make stays listed, last, with what it needs.
 
+*Correction, 2026-12-02*: the taxonomy (generated from the ATLAS contract) has no `cut.groove`.
+A groove is made with `shape.route` (a router, a router table, a CNC router) or with
+`cut.straight` and `shape.plane` together (a saw and chisels). `tools::joint_ways` holds what
+each joint takes, by the taxonomy's own capabilities. Adding a groove capability is a contract
+change, so it is Kris's (and Gordon's) to make, not the app's.
+
 ## 21.3 Finding where two parts touch
 
 From each part's box (`document.inspect`, measured): two boxes touch when, along one axis, one
@@ -122,7 +128,11 @@ from parts that touch"), as are parts that are not boxes on that face.
    (`docs/screens/2026-12-02-pick-parts.png`): with any joint's panel open, a click on a part (the
    engine's exact pick, `Design::body_at`) fills the chooser whose turn it is, the part let in and
    then the part it goes into, and the panel says which the next click sets; the lists still
-   work.
+   work. *What the workshop makes each joint with built 2026-12-02*: each joint's panel says, by
+   the taxonomy's capabilities and the maker's own names for the tools, "With your router.",
+   "With your hand saw and chisels." (no router), or "Needs a dowel jig: not in My workshop
+   yet."; nothing when the workshop lists no tools (`tools::joint_tools`). The menu that sorts
+   the joints by it is still to come (the joints are five buttons on the ribbon for now).
 
 **For the Crew**: the starting values in §21.2 as one table-driven function (two parts' sizes and a
 joint kind in; the joint's sizes and each part's change out, in the project's system), with hidden

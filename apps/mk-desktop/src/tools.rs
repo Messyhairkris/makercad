@@ -348,6 +348,9 @@ pub struct TaskPanel {
     /// A joint's panel: which chooser a click on a part fills next (0 the part let in, 1 the part
     /// it goes into).
     pub next_pick: usize,
+    /// A joint's panel: the workshop's tools that can be used (each its taxonomy kind and its
+    /// name; tools only wished for left out), to say what the joint is made with.
+    pub workshop: Vec<(String, String)>,
 }
 
 /// What a material panel says with no part.
@@ -531,6 +534,84 @@ pub fn pocket_default(c: &Contact, system: System) -> f64 {
     }
 }
 
+/// The ways each joint can be made (doc 21 §21.2), any one will do: each way the taxonomy's
+/// capabilities it takes (doc 04 §4.3.1), with what to call the tool when the workshop has none.
+/// A groove is routed, or sawn and chiselled out: the taxonomy has no capability of its own for a
+/// groove (doc 21 named one, `cut.groove`, that it does not have).
+pub fn joint_ways(tool: Tool) -> &'static [&'static [(&'static str, &'static str)]] {
+    match tool {
+        Tool::LetIn => &[
+            &[("shape.route", "a router")],
+            &[("cut.straight", "a saw"), ("shape.plane", "chisels")],
+        ],
+        Tool::Dowels => &[&[("drill.hole", "a drill"), ("join.dowel", "a dowel jig")]],
+        Tool::Screws => &[&[("drill.hole", "a drill"), ("join.screw", "a screwdriver")]],
+        Tool::Pockets => &[&[
+            ("drill.pocket", "a pocket-hole jig"),
+            ("join.screw", "a screwdriver"),
+        ]],
+        Tool::Cams => &[&[
+            ("drill.hole", "a drill with a 15 mm bit"),
+            ("join.screw", "a screwdriver"),
+        ]],
+        _ => &[],
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What a joint's panel says about the workshop (doc 06: say what the tools can make, and why):
+/// the tools of `workshop` (each its kind and its name) the first way it has everything for is
+/// made with ("With your router."), or what the way it lacks least for still needs ("Needs a
+/// dowel jig: not in My workshop yet."). Nothing for a tool that is not a joint, or when the
+/// workshop lists no tools at all.
+pub fn joint_tools(tool: Tool, workshop: &[(String, String)]) -> Option<String> {
+    if workshop.is_empty() {
+        return None;
+    }
+    let supplier = |cap: &str| {
+        workshop.iter().find(|(kind, _)| {
+            mk_inventory::taxonomy::tool(kind)
+                .is_some_and(|t| t.supplies.iter().any(|s| s.split(':').next() == Some(cap)))
+        })
+    };
+    let mut least: Option<Vec<String>> = None;
+    for way in joint_ways(tool) {
+        let mut with = Vec::new();
+        let mut needs = Vec::new();
+        for (cap, called) in way.iter() {
+            match supplier(cap) {
+                Some((kind, label)) => {
+                    let name = if label.trim().is_empty() {
+                        mk_inventory::taxonomy::tool(kind)
+                            .map_or_else(|| kind.replace('_', " "), |t| t.name.to_lowercase())
+                    } else {
+                        label.trim().to_string()
+                    };
+                    if !with.contains(&name) {
+                        with.push(name);
+                    }
+                }
+                None => needs.push(called.to_string()),
+            }
+        }
+        if needs.is_empty() {
+            return Some(format!("With your {}.", and_list(&with)));
+        }
+        if least.as_ref().is_none_or(|l| needs.len() < l.len()) {
+            least = Some(needs);
+        }
+    }
+    least.map(|needs| format!("Needs {}: not in My workshop yet.", and_list(&needs)))
+}
+
 /// What a cam locks panel says without two parts that touch.
 const NOTHING_TO_CAM: &str =
     "Cam locks need two parts that touch: make a second part against the first.";
@@ -667,6 +748,7 @@ impl TaskPanel {
             pair: (0, 0),
             wood_screw: None,
             next_pick: 0,
+            workshop: Vec::new(),
         }
     }
 
@@ -1120,6 +1202,9 @@ impl TaskPanel {
             None => NOTHING_TO_LET_IN.into(),
         };
         ui.label(RichText::new(said).size(11.0).color(p.muted));
+        if let Some(tools) = joint_tools(self.tool, &self.workshop) {
+            ui.label(RichText::new(tools).size(11.0).color(p.ink));
+        }
         ui.add_space(4.0);
     }
 
@@ -2662,6 +2747,45 @@ mod tests {
         panel.pick_part("Bench");
         assert_eq!(panel.pair, (1, 0), "not a part: nothing changes");
         assert_eq!(panel.next_pick, 0);
+    }
+
+    /// A joint's panel says what the workshop makes it with, by the taxonomy's capabilities and
+    /// the maker's own names for the tools, or what it still needs; nothing with no workshop.
+    #[test]
+    fn a_joint_says_which_of_your_tools_make_it() {
+        let shop = |tools: &[(&str, &str)]| -> Vec<(String, String)> {
+            tools
+                .iter()
+                .map(|(k, l)| (k.to_string(), l.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            joint_tools(Tool::LetIn, &shop(&[("router", "")])),
+            Some("With your router.".into())
+        );
+        assert_eq!(
+            joint_tools(Tool::LetIn, &shop(&[("hand_saw", ""), ("chisels", "")])),
+            Some("With your hand saw and chisels.".into()),
+            "no router: sawn and chiselled out"
+        );
+        assert_eq!(
+            joint_tools(Tool::Dowels, &shop(&[("drill_driver", "Cordless drill")])),
+            Some("Needs a dowel jig: not in My workshop yet.".into())
+        );
+        assert_eq!(
+            joint_tools(
+                Tool::Pockets,
+                &shop(&[("drill_driver", "Cordless drill"), ("pocket_hole_jig", "")])
+            ),
+            Some("With your pocket-hole jig and Cordless drill.".into())
+        );
+        assert_eq!(
+            joint_tools(Tool::Screws, &shop(&[("drill_driver", "")])),
+            Some("With your drill driver.".into()),
+            "one tool for both: named once"
+        );
+        assert_eq!(joint_tools(Tool::Cams, &[]), None, "no workshop yet");
+        assert_eq!(joint_tools(Tool::Round, &shop(&[("router", "")])), None);
     }
 
     fn texts(panel: &TaskPanel) -> Vec<&str> {

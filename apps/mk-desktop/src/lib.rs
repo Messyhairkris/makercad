@@ -1107,7 +1107,10 @@ impl MakerApp {
                         }
                     };
                     match panel {
-                        Some(panel) => {
+                        Some(mut panel) => {
+                            if panel.joins() {
+                                panel.workshop = workshop_tools();
+                            }
                             self.task = Some(panel);
                             self.env = Env::Design;
                             self.screen = Screen::Design;
@@ -2386,6 +2389,20 @@ fn corner_click(design: &design::Design, task: &mut tools::TaskPanel, view: &egu
             task.add_corner(p);
         }
     }
+}
+
+/// The workshop's tools that can be used, each its taxonomy kind and its name (tools only wished
+/// for left out): what a joint's panel says it is made with. None when there is no workshop yet.
+fn workshop_tools() -> Vec<(String, String)> {
+    quest_screen::library_path()
+        .filter(|path| path.exists())
+        .and_then(|path| mk_inventory::library::Library::open(&path).ok())
+        .and_then(|library| library.tools().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.access != mk_inventory::taxonomy_data::Access::Wishlist)
+        .map(|t| (t.kind, t.label))
+        .collect()
 }
 
 /// A click on the view while a joint's panel is open: the part under the pointer (the engine's
