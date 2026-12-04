@@ -65,7 +65,16 @@ Kris's to design. So the roadmap (doc 14) leads again:
    quick-add reads metric sheet lines, since 2026-12-03; the 60-part dresser meter is timed: 31 ms
    after a change on the reference PC): manual and automatic layouts mixed, a supplier's price list (CSV), reading a pasted product link
    (D39).
-3. P4 (the sketch upgrade and Quick Build) and P5 (Plan and output), in the roadmap's order unless
+3. **An updater** (Kris, 2026-12-04: "the user does not need to manually download each change";
+   he could not tell which files are safe to remove or change): on start, or from Settings, the
+   program compares its version with the newest release, offers to download and install it, asks
+   the maker to sign in only where a source needs it, and otherwise replaces itself and restarts,
+   never touching `%LOCALAPPDATA%\MakerCAD` (My workshop, settings). Releases are built on GitHub
+   today, one zip per push (`makercad-testNN-windows-x64.zip`). Open questions to settle before
+   building: a signed manifest and checksums (an updater is a way into the machine), test builds
+   and stable builds as two channels, and how a running exe replaces itself on Windows (a small
+   helper that swaps the folder after exit). Not started.
+4. P4 (the sketch upgrade and Quick Build) and P5 (Plan and output), in the roadmap's order unless
    Kris says otherwise. The Plan is where the Quest's "when do you need it" is then asked.
 
 Doc 20's step 4 (typed custom fields, CSV in and out, QR labels for where things are kept) can be

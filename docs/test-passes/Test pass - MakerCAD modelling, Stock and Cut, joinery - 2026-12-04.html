@@ -159,8 +159,8 @@ const ITEMS = [
   note:"Use the newest test build. Some points change <b>My workshop</b> (“Bought”, “We've cut it”), and “We've cut it” has no undo: try those on lines you add for the test, not on real stock you care about. Every size below is what I measured in the engine or worked out by hand; if the window says something else, the window is wrong or I am, and either is worth a note.",
   items:[
    {id:"s_build", t:"Download and open the newest build",
-    d:"From <code>github.com/Messyhairkris/makercad/releases</code>, download the newest <code>makercad-testNN-windows-x64.zip</code>, unzip it to a new folder, and run <code>makercad.exe</code>.",
-    e:"The opening screen in under about 2 s (it was 1.1 to 1.7 s in a debug build). Note NN in the box: it says which commits you are testing."},
+    d:"Nothing to install or remove. Either run the build already on this PC, made from the newest code on 3 December: <code>C:\\Users\\&lt;you&gt;\\MakerCAD\\makercad\\third_party\\solidcraft\\target\\debug\\makercad.exe</code>. Or, from <code>github.com/Messyhairkris/makercad/releases</code>, download the newest <code>makercad-testNN-windows-x64.zip</code> (run #87 or later), unzip it to a new folder and run <code>makercad.exe</code> there. Either way the program is just that folder: an older unzipped folder can stay or be deleted, nothing else changes. What you keep (My workshop, your settings) lives apart from the program, in <code>%LOCALAPPDATA%\\MakerCAD</code>, and every copy shares it: do not delete that folder.",
+    e:"The opening screen in under about 2 s (it was 1.1 to 1.7 s in a debug build). For the zip, note NN in the box: it says which commits you are testing."},
    {id:"s_shelf", t:"Open the side-and-shelf model for the joinery points", isnew:1,
     d:"Close it. In the unzipped folder, Shift+right-click, “Open in Terminal” (or PowerShell), and run <code>.\\makercad.exe --blank --shelf --fit</code>.",
     e:"A new design: an upright side 18 x 300 x 400 mm (Body1) and a shelf 400 x 300 x 18 mm (Body2) against it, 200 mm up, on the bench, Sancho beside them. The joinery sections start from this."}
